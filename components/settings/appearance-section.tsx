@@ -39,6 +39,7 @@ import {
 	TRANSCRIPT_WIDTH_MAX_REM,
 	TRANSCRIPT_WIDTH_MIN_REM,
 	TRANSCRIPT_WIDTH_STEP_REM,
+	isGraphExtractionLanguage,
 	resolveSettings,
 	THEME_COLOR_KEYS,
 	type AppearanceSettings,
@@ -52,7 +53,7 @@ import { Hint } from "@/components/ui/hint";
 import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
 import { ThemeCards } from "./theme-cards.tsx";
-import { CommitInput, SettingsMenuTrigger, SettingsRow, Toggle } from "./controls.tsx";
+import { CommitInput, SettingsMenuTrigger, SettingsRow, ThinSelect, Toggle } from "./controls.tsx";
 
 /** The slider position past the last width step: Full (no cap). */
 const TRANSCRIPT_FULL_POSITION = TRANSCRIPT_WIDTH_MAX_REM + TRANSCRIPT_WIDTH_STEP_REM;
@@ -547,17 +548,7 @@ export function GraphSection({
 	graph: GraphSettings | undefined;
 	onSectionChange: (next: GraphSettings) => boolean | Promise<boolean>;
 }) {
-	// Wave 7 collapse (owner ruling 2026-09-23): the section is the MASTER
-	// SWITCH — the embedding/clustering/labeling rungs are gone; clustering
-	// is the free birth-session partition derived on read, labels ARE session
-	// names. The chunk budget (2026-10-02) joined it as the section's second
-	// and only other control: it denominates the coverage ring AND gates the
-	// auto-extraction trigger (turn settle ≥ budget fires the run).
-	//
-	// Resolved through the SAME core resolver the server's effective
-	// settings use (one source of truth, the 4096-fallback fix 2026-10-02):
-	// the hint and placeholder report exactly the number the trigger waits
-	// for — never a second hand-rolled default.
+	// Use the same defaults as the server's extraction pipeline.
 	const resolved = resolveSettings(graph === undefined ? null : { version: 1, graph }).graph;
 	return (
 		<>
@@ -589,6 +580,21 @@ export function GraphSection({
 					label="graph rendering enabled"
 					onChange={(on) => onSectionChange({ ...graph, rendering: on })}
 				/>
+			</SettingsRow>
+			<SettingsRow label="Extraction Language" testid="graph-row-extraction-language">
+				<ThinSelect
+					value={resolved.extractionLanguage}
+					ariaLabel="Extraction Language"
+					testid="select-extraction-language"
+					onChange={(value) => {
+						if (isGraphExtractionLanguage(value)) {
+							void onSectionChange({ ...graph, extractionLanguage: value });
+						}
+					}}
+				>
+					<option value="vi">Tiếng Việt (vi)</option>
+					<option value="en">English (en)</option>
+				</ThinSelect>
 			</SettingsRow>
 			<SettingsRow
 				label="Extraction chunk budget"

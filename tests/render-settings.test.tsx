@@ -301,14 +301,7 @@ describe("AgentSection (thin SSR)", () => {
 	});
 });
 
-describe("GraphSection — master switch + chunk budget (wave 7 + 2026-10-02)", () => {
-	// Wave 7 (owner ruling 2026-09-23): the section is the master switch —
-	// the embedding/clustering/labeling rungs and the BYOK model picker are
-	// gone (clustering is the free birth-session partition, labels ARE
-	// session names). The chunk budget (2026-10-02) joined as the second and
-	// only other control — it denominates the coverage ring and gates the
-	// auto-extraction trigger, resolved through the same core resolver the
-	// server uses (the 4096-fallback fix).
+describe("GraphSection", () => {
 	it("renders the master-switch row — EXTRACTION since 2026-10-06 (the data channel, renamed when rendering split off)", () => {
 		const html = renderToStaticMarkup(<GraphSection graph={undefined} onSectionChange={() => true} />);
 		assert.ok(html.includes('data-testid="graph-row-enabled"'));
@@ -341,6 +334,13 @@ describe("GraphSection — master switch + chunk budget (wave 7 + 2026-10-02)", 
 		assert.ok(input.includes('placeholder="4096"'), "the placeholder IS the resolved factory default");
 		assert.ok(!/value="\d/.test(input), "unset renders EMPTY, not a materialized 4096");
 		assert.ok(html.includes(">4096 tok</"), "the hint reports the resolved truth");
+	});
+
+	it("defaults extraction language to Vietnamese and shows a stored English choice", () => {
+		const html = renderToStaticMarkup(<GraphSection graph={undefined} onSectionChange={() => true} />);
+		assert.match(html, /<option value="vi" selected="">Tiếng Việt \(vi\)<\/option>/);
+		const english = renderToStaticMarkup(<GraphSection graph={{ extractionLanguage: "en" }} onSectionChange={() => true} />);
+		assert.match(english, /<option value="en" selected="">English \(en\)<\/option>/);
 	});
 
 	it("a stored budget shows its value and denominates the hint", () => {

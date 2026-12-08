@@ -135,6 +135,7 @@ const jobRunner = createJobRunner({
 export const extraction = createExtractionPipeline({
 	...stores,
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
+	getExtractionLanguage: () => effectiveSettings().graph.extractionLanguage,
 	stageProvider: (role) => resolveStageProvider(role),
 	prepareStages: () => {
 		const providers = [resolveStageProvider("extractor"), resolveStageProvider("auditor")];

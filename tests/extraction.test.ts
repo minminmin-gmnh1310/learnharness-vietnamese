@@ -1517,7 +1517,7 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		assert.match(notes, /"chains": \[\] when the source makes no arguments/);
 	});
 
-	it("the session runner still receives the unchanged teaching-session instructions", async () => {
+	it("the session runner receives the teaching-session instructions and Vietnamese output rules by default", async () => {
 		const { chatId } = fixtureChat();
 		let calls = 0;
 		const pipeline = createExtractionPipeline({
@@ -1528,7 +1528,11 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 				const system = context.messages.find((message) => message.role === "system");
 				assert.ok(system && system.role === "system");
 				const instructions = typeof system.content === "string" ? system.content : system.content.map((part) => part.text).join("\n");
-				assert.equal(instructions, EXTRACTOR_INSTRUCTIONS);
+				assert.ok(instructions.startsWith(EXTRACTOR_INSTRUCTIONS));
+				assert.match(instructions, /name, statement, and aliases in clear, natural Vietnamese/);
+				assert.match(instructions, /Phân phối chuẩn \(Normal Distribution\)/);
+				assert.match(instructions, /Preserve all LaTeX formulas intact/);
+				assert.match(instructions, /Chain premises and conclusions remain proposition IDs/);
 				return fauxAssistantMessage([fauxToolCall("submit_findings", FINDINGS, { id: "session-findings" })], { stopReason: "toolUse" });
 			}]),
 			auditor: submitModel("submit_review", { links: [] }),
@@ -1572,7 +1576,9 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 					const system = context.messages.find((message) => message.role === "system");
 					assert.ok(system && system.role === "system");
 					const instructions = typeof system.content === "string" ? system.content : system.content.map((part) => part.text).join("\n");
-					assert.equal(instructions, NOTES_EXTRACTOR_INSTRUCTIONS);
+					assert.ok(instructions.startsWith(NOTES_EXTRACTOR_INSTRUCTIONS));
+					assert.match(instructions, /name, statement, and aliases in clear, natural Vietnamese/);
+					assert.match(instructions, /Preserve all LaTeX formulas intact/);
 					return fauxAssistantMessage([fauxToolCall("submit_findings", example.findings, { id: "notes-findings" })], { stopReason: "toolUse" });
 				}]),
 				auditor: submitModel("submit_review", { links: [] }),
@@ -2230,6 +2236,10 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 				assert.match(instructions, /CALLING the submit_review TOOL/);
 				assert.match(instructions, /JSON\s+printed as text, does not submit a review/);
 				assert.match(instructions, /statement AND its matched aliases are accepted knowledge/);
+				assert.match(instructions, /semantically equivalent Vietnamese findings and existing English records/);
+				assert.match(instructions, /Vietnamese name and statement as canonical/);
+				assert.match(instructions, /English equivalents, in aliases/);
+				assert.match(instructions, /English search hints/);
 				assert.doesNotMatch(instructions, /WHOLE proposition|majority of its clauses/);
 				const view = capturedView(context);
 				const initial = JSON.parse(view.slice(view.indexOf("{")));
@@ -2269,6 +2279,7 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		let calls = 0;
 		const pipeline = createExtractionPipeline({
 			chatStore, graphStore: ledgers,
+			getExtractionLanguage: () => "en",
 			extractor: submitModel("submit_findings", { propositions: [{ id: "p1", name: "Upstream travel", statement: "An amber canoe travels upstream.", aliases: [] }], chains: [] }),
 			auditor: fauxEngine([(context) => {
 				calls++;
@@ -2283,6 +2294,62 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		assert.equal(calls, 1);
 		assert.equal(stats.nodes, 0);
 		assert.equal(getGraph(ledgers).nodes.length, 1);
+		assert.equal(getGraph(ledgers).nodes[0]!.name, "Legacy label");
+	});
+
+	it("promotes a matched Vietnamese finding without changing chain endpoints or legacy provenance", async () => {
+		const graphStore = memoryLedgers();
+		const existing: GraphNode = {
+			id: "n_standard",
+			name: "Standard normal distribution",
+			statement: "The standard normal distribution has mean $\\mu = 0$ and variance $\\sigma^2 = 1$.",
+			aliases: ["Unit normal distribution"],
+			createdAt: "2026-01-01T00:00:00Z",
+			provenance: [{ chatId: "old_source", messageId: "old_passage" }],
+		};
+		const unrelated: GraphNode = {
+			...existing,
+			id: "n_location_scale",
+			name: "Normal distribution parameters",
+			statement: "Mean and variance determine a normal distribution.",
+			aliases: [],
+		};
+		graphStore.appendNode(existing);
+		graphStore.appendNode(unrelated);
+		const oldChain: GraphChain = {
+			id: "arg_old",
+			premises: [unrelated.id],
+			conclusion: existing.id,
+			createdAt: existing.createdAt,
+			provenance: existing.provenance,
+		};
+		graphStore.appendChain(oldChain);
+
+		const finding = {
+			id: "p1",
+			name: "Phân phối chuẩn tắc (Standard normal distribution)",
+			statement: "Phân phối chuẩn tắc có trung bình $\\mu = 0$ và phương sai $\\sigma^2 = 1$.",
+			aliases: ["Phân phối chuẩn với trung bình bằng 0 và phương sai bằng 1"],
+		};
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			graphStore,
+			extractor: submitModel("submit_findings", { propositions: [finding], chains: [] }),
+			auditor: submitModel("submit_review", { links: [{ id: finding.id, linkTo: existing.id }] }),
+		});
+		assert.deepEqual(await pipeline.importNotes({ filePath: "standard-normal.md", text: existing.statement }), { nodes: 0, chains: 0 });
+		const graph = getGraph(graphStore);
+		const node = graph.nodes.find(({ id }) => id === existing.id);
+		assert.ok(node);
+		assert.equal(node.name, finding.name);
+		assert.equal(node.statement, finding.statement);
+		assert.equal(node.createdAt, existing.createdAt);
+		for (const text of [existing.name, existing.statement, ...existing.aliases, ...finding.aliases]) {
+			assert.ok(node.aliases.includes(text));
+		}
+		assert.deepEqual(node.provenance, [...existing.provenance, { chatId: graphStore.readSources()[0]!.id, messageId: "" }]);
+		assert.deepEqual(graph.nodes.find(({ id }) => id === unrelated.id), unrelated);
+		assert.deepEqual(graph.chains, [oldChain]);
 	});
 
 	it("a seeded digest rides the extractor's view: mixed-namespace chains reference existing ids VERBATIM", async () => {

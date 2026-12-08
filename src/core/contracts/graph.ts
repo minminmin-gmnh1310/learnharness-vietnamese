@@ -117,7 +117,8 @@ export interface GraphNode {
 	 *  headword ("Will to power", "Divine command theory"): what the graph
 	 *  shows at a glance. Presentational only — not unique, not an identity
 	 *  key, never precise: the statement carries the precision. Set at
-	 *  creation (first line defines); a link-append never changes it. */
+	 *  creation (first line defines). A Vietnamese merge may replace the
+	 *  canonical wording and preserve the former wording as aliases. */
 	name: string;
 	/** The minimal proposition — one true, self-contained statement, at
 	 *  full precision. The IDENTITY ANCHOR: the auditor recognizes a
@@ -125,8 +126,8 @@ export interface GraphNode {
 	 *  string matching. Shown in the detail card; the canvas label is the
 	 *  name. */
 	statement: string;
-	/** Verbatim phrasings sessions used for this proposition (the identity
-	 *  audit trail — how the world said what the node says). */
+	/** Alternate phrasings, including former canonical wording retained
+	 *  when a Vietnamese finding is merged into this proposition. */
 	aliases: string[];
 	createdAt: string;
 	/** Every (chat, message) point where this proposition came up. */

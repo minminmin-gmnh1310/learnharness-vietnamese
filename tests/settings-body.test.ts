@@ -196,6 +196,12 @@ describe("parseAppearanceSettingsBody", () => {
 });
 
 describe("parseGraphSettingsBody", () => {
+	it("accepts both extraction languages and leaves a missing language unset", () => {
+		assert.deepEqual(parseGraphSettingsBody({ extractionLanguage: "vi" }), { ok: true, settings: { extractionLanguage: "vi" } });
+		assert.deepEqual(parseGraphSettingsBody({ extractionLanguage: "en" }), { ok: true, settings: { extractionLanguage: "en" } });
+		assert.deepEqual(parseGraphSettingsBody({}), { ok: true, settings: {} });
+		assert.equal(parseGraphSettingsBody({ extractionLanguage: "fr" }).ok, false);
+	});
 	it("parses the collapsed section replace-whole (wave 7: the master switch ONLY)", () => {
 		const r = parseGraphSettingsBody({ enabled: false });
 		assert.ok(r.ok);

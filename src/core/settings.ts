@@ -482,11 +482,15 @@ export function isTranscriptMaxWidth(value: unknown): value is number {
 	);
 }
 
-/** Knowledge-graph settings — a strict dependency ladder (owner decision
- *  2026-09-19): graph → embedding → clustering → labeling, each rung only
- *  meaningful when its parent is on (the UI grays dependents out; stored
- *  values persist but resolve inert). All default true. */
+export type GraphExtractionLanguage = "vi" | "en";
+
+export function isGraphExtractionLanguage(value: unknown): value is GraphExtractionLanguage {
+	return value === "vi" || value === "en";
+}
+
 export interface GraphSettings {
+	/** Language for newly extracted graph text. Missing settings resolve to Vietnamese. */
+	extractionLanguage?: GraphExtractionLanguage;
 	/** MASTER (and, since wave 7, ONLY): off = no extraction, no auditor.
 	 *  The wave-7 collapse (owner ruling 2026-09-23) deleted the three
 	 *  subordinate rungs — embedding/clustering/labeling — and the BYOK
@@ -621,7 +625,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
+	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, extractionLanguage: "vi" },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 
@@ -908,6 +912,7 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	// resolution. A disk record below the floor (older app, hand edit)
 	// clamps UP — the floor is a cost protection, not data to honor.
 	const out: GraphSettings = {};
+	if (isGraphExtractionLanguage(raw.extractionLanguage)) out.extractionLanguage = raw.extractionLanguage;
 	const enabled = boolOrDrop(raw.enabled);
 	if (enabled !== undefined) out.enabled = enabled;
 	const rendering = boolOrDrop(raw.rendering);

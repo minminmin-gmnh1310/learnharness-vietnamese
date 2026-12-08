@@ -64,6 +64,7 @@ import type {
 	ProvenancePoint,
 	GraphSnapshot,
 } from "./contracts.ts";
+import type { GraphExtractionLanguage } from "./settings.ts";
 import { MIN_CLUSTER_SIZE } from "./clusters.ts";
 import { formatChainLine } from "./chains.ts";
 import { attachImpToCommunities, birthSessionOf, birthSessionPartition } from "./session-clusters.ts";
@@ -106,6 +107,7 @@ function chainKey(premises: ReadonlyArray<string>, conclusion: string): string {
  *  the whole-file checkpoint. */
 export interface MergeSource {
 	foldedAt: string;
+	extractionLanguage?: GraphExtractionLanguage;
 	/** The batch being merged (chat path): one entry per message in the
 	 *  extracted batch — undefined (notes path / coverage-less callers) →
 	 *  the legacy whole-chat checkpoint is written instead. */
@@ -163,7 +165,14 @@ export function mergeFindings(
 	//    dropped propositions and welded wrong edges). Dedupe across runs
 	//    is the coverage ledger (nothing re-extracts) and the auditor's
 	//    equivalence links (re-encountered knowledge merges in).
-	const existingIds = new Set(ledgers.readNodes().map((n) => n.id));
+	const nodeLines = [...ledgers.readNodes()];
+	const firstLineById = new Map<string, number>();
+	for (const [index, node] of nodeLines.entries()) {
+		if (!firstLineById.has(node.id)) firstLineById.set(node.id, index);
+	}
+	const existingIds = new Set(firstLineById.keys());
+	const newNodeLines: GraphNode[] = [];
+	let canonicalChanged = false;
 	const mapping = new Map<string, string>();
 	const now = new Date().toISOString();
 	const linkOf = new Map(verdicts.links.map((l) => [l.id, l.linkTo]));
@@ -184,9 +193,24 @@ export function mergeFindings(
 			// line — the session's phrasings (statement + aliases) join the
 			// node's aliases, the provenance unions. Reads merge by id.
 			graphNodeId = linkTo;
-			// Link-append: phrasings + provenance join at read time (the
-			// first line's name/statement/createdAt stand).
-			ledgers.appendNode({
+			if (source.extractionLanguage === "vi") {
+				const index = firstLineById.get(linkTo);
+				const canonical = index === undefined ? undefined : nodeLines[index];
+				// The first matched finding in this batch supplies the canonical wording.
+				firstLineById.delete(linkTo);
+				if (index !== undefined && canonical && (canonical.name !== p.name || canonical.statement !== p.statement)) {
+					const previousWording = [canonical.name, canonical.statement]
+						.filter((text) => text !== p.name && text !== p.statement);
+					nodeLines[index] = {
+						...canonical,
+						name: p.name,
+						statement: p.statement,
+						aliases: [...new Set([...canonical.aliases, ...previousWording])],
+					};
+					canonicalChanged = true;
+				}
+			}
+			newNodeLines.push({
 				id: graphNodeId,
 				name: p.name,
 				statement: p.statement,
@@ -203,12 +227,17 @@ export function mergeFindings(
 				createdAt: now,
 				provenance: points,
 			};
-			ledgers.appendNode(node);
+			newNodeLines.push(node);
 			stats.nodes++;
 			graphNodeId = node.id;
 			existingIds.add(graphNodeId);
 		}
 		mapping.set(p.id, graphNodeId);
+	}
+	if (canonicalChanged) {
+		ledgers.rewriteLedgers({ nodes: [...nodeLines, ...newNodeLines] });
+	} else {
+		for (const line of newNodeLines) ledgers.appendNode(line);
 	}
 
 	// 2. Chains — the extractor's alone since the digest-aware redesign
@@ -396,10 +425,10 @@ export interface DerivedGraph {
 
 /**
  * The whole graph from the ledgers. Node LINES may repeat an id (link-
- * appends): the FIRST line defines name/statement/createdAt; later
- * lines' statements and aliases join `aliases`, provenance unions — the
- * name never changes after creation. Chain LINES are assertions, merged
- * by (premises, conclusion) with unioned provenance; the first line's
+ * appends): the FIRST line defines name/statement/createdAt. Later lines
+ * add aliases and provenance. A Vietnamese merge can update the first
+ * line's name and statement while retaining the old wording in aliases.
+ * Chain LINES merge by (premises, conclusion) with unioned provenance; the first line's
  * arg_ id / premises / createdAt are the chain's identity.
  * `store events, derive state` — this is the only reader that matters.
  */

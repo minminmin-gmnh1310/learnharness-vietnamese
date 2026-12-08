@@ -121,7 +121,7 @@ it("refreshes a cold subscription catalog before checking connection/model readi
 	}
 });
 
-it("real admitted run uses configured chunk size, observes single-flight, and checkpoints each batch", async () => {
+it("real admitted run uses the configured chunk size and language, with single-flight and per-batch checkpoints", async () => {
 	const faux = createFauxCore({});
 	const provider = "extraction-fixture";
 	const model = { ...faux.getModel(), provider, id: "fixture" };
@@ -129,9 +129,21 @@ it("real admitted run uses configured chunk size, observes single-flight, and ch
 	const gate = new Promise<void>((resolve) => { release = resolve; });
 	const findings = () => fauxAssistantMessage([fauxToolCall("submit_findings", { propositions: [], chains: [] })], { stopReason: "toolUse" });
 	const review = () => fauxAssistantMessage([fauxToolCall("submit_review", { links: [] })], { stopReason: "toolUse" });
-	faux.setResponses([async () => { await gate; return findings(); }, review, findings, review]);
+	faux.setResponses([
+		async ({ messages }) => {
+			assert.match(JSON.stringify(messages.find(({ role }) => role === "system")), /clear, natural English/);
+			await gate;
+			return findings();
+		},
+		({ messages }) => {
+			assert.match(JSON.stringify(messages.find(({ role }) => role === "system")), /incoming English wording as an alias/);
+			return review();
+		},
+		findings,
+		review,
+	]);
 	piModels().setProvider(createProvider({ id: provider, models: [model], auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } }, api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
-	stores.settingsStore.writeSettings({ version: 1, graph: { extractionChunkTokens: 500 }, models: { cheap: { model: { provider, id: model.id } } } });
+	stores.settingsStore.writeSettings({ version: 1, graph: { extractionChunkTokens: 500, extractionLanguage: "en" }, models: { cheap: { model: { provider, id: model.id } } } });
 	// At 500 tokens each message goes in its own job; at factory 4096 both
 	// would fit one job. The app must use precisely the saved setting.
 	const id = chat([assistant("a1", "First idea. ".repeat(240)), assistant("a2", "Second idea. ".repeat(240))]);
