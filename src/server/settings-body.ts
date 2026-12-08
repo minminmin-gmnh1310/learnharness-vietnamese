@@ -33,7 +33,7 @@ import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, C
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
-import { isGraphExtractionLanguage, normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
+import { isGraphExtractionLanguage, isNotesExtractionConcurrency, normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -403,6 +403,12 @@ export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphS
 			};
 		}
 		settings.extractionChunkTokens = floored;
+	}
+	if (raw.notesExtractionConcurrency !== undefined) {
+		if (!isNotesExtractionConcurrency(raw.notesExtractionConcurrency)) {
+			return { ok: false, error: "notesExtractionConcurrency must be 1, 2, or 3" };
+		}
+		settings.notesExtractionConcurrency = raw.notesExtractionConcurrency;
 	}
 	return { ok: true, settings };
 }

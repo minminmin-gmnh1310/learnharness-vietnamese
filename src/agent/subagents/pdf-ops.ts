@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,10 +63,6 @@ export function standardFontsDir(): string {
  *  slash rule as standardFontsDir. */
 export function pdfWasmDir(): string {
 	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "wasm") + "/";
-}
-
-async function openDocument(filePath: string) {
-	return openPdfBytes(new Uint8Array(await fs.readFile(filePath)));
 }
 
 type PdfLoadingTask = Pick<import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask, "promise" | "destroy">;
@@ -146,15 +143,67 @@ function mathDensity(text: string): number {
 /** Cheap validity probe: getDocument resolves only for parseable PDFs —
  *  no page walk, no text extraction (unlike pdfInfo). The reader's upfront
  *  unreadable-source gate; garbage files throw pdfjs's precise error. */
+const PDF_CACHE_ENTRIES = 8;
+const PDF_CACHE_CHARS_PER_FILE = 2_000_000;
+const PDF_CACHE_PAGES_PER_FILE = 2_000;
+
+function remember<T>(cache: Map<string, T>, key: string, value: T): T {
+	cache.delete(key);
+	cache.set(key, value);
+	if (cache.size > PDF_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
+	return value;
+}
+
+interface CachedPdfFile {
+	stamp: string;
+	pageCount?: number;
+	info?: PdfInfo;
+	pages: Map<number, PdfPage>;
+	chars: number;
+}
+
+const pdfFiles = new Map<string, CachedPdfFile>();
+type OpenPdf = () => Promise<Awaited<ReturnType<typeof openPdfBytes>>["doc"]>;
+
+/** Cache only derived data. Open the file even on a hit to verify access and
+ * fingerprint the same handle from which a miss will read. */
+async function withPdfFile<T>(filePath: string, read: (file: CachedPdfFile, open: OpenPdf) => Promise<T>): Promise<T> {
+	const handle = await fs.open(filePath, "r");
+	let opened: Awaited<ReturnType<typeof openPdfBytes>> | undefined;
+	try {
+		const stat = await handle.stat();
+		const stamp = `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+		const cached = pdfFiles.get(filePath);
+		const file: CachedPdfFile = remember(pdfFiles, filePath, cached?.stamp === stamp ? cached : { stamp, pages: new Map(), chars: 0 });
+		return await read(file, async () => {
+			opened ??= await openPdfBytes(new Uint8Array(await handle.readFile()));
+			file.pageCount = opened.doc.numPages;
+			return opened.doc;
+		});
+	} finally {
+		try { await opened?.task.destroy(); }
+		finally { await handle.close(); }
+	}
+}
+
 export async function pdfProbe(filePath: string): Promise<void> {
-	const { task } = await openDocument(filePath);
-	await task.destroy();
+	await withPdfFile(filePath, async (file, open) => {
+		if (file.pageCount === undefined) await open();
+	});
 }
 
 /** pdf_info: page count + per-page triage signals. ALWAYS run first. */
 export async function pdfInfo(filePath: string): Promise<PdfInfo> {
+	return withPdfFile(filePath, async (file, open) => {
+		if (file.info) return file.info;
+		const info = await scanPdfInfo(filePath, await open());
+		if (info.page_count <= PDF_CACHE_PAGES_PER_FILE) file.info = info;
+		return info;
+	});
+}
+
+async function scanPdfInfo(filePath: string, doc: Awaited<ReturnType<OpenPdf>>): Promise<PdfInfo> {
 	const pdfjs = await loadPdfjs(); // OPS constant for the operator-list scan
-	const { doc } = await openDocument(filePath);
 	const pages: PdfPageInfo[] = [];
 	let totalText = 0;
 	for (let i = 1; i <= doc.numPages; i++) {
@@ -217,8 +266,18 @@ function isAbortError(error: unknown): boolean {
 /** Server-internal loading-task seam for lifecycle tests, not a plugin capability.
  * Both injected and default loaders use the same conversion and cleanup path. */
 export function createPdfConverter(loadTask: PdfTaskLoader = loadBytes) {
+	const conversions = new Map<string, PdfPage[]>();
 	return async (data: Uint8Array, maxPages: number, options?: { signal?: AbortSignal }): Promise<PdfConversion> => {
 		const signal = options?.signal;
+		signal?.throwIfAborted();
+		const key = createHash("sha256").update(data).digest("hex");
+		const cached = conversions.get(key);
+		if (cached) {
+			remember(conversions, key, cached);
+			return cached.length > maxPages
+				? { kind: "too-long", pageCount: cached.length }
+				: { kind: "converted", pages: cached.map((page) => ({ ...page })) };
+		}
 		let opened: Awaited<ReturnType<typeof openPdfBytes>> | undefined;
 		let result: PdfConversion | undefined;
 		let failure: unknown;
@@ -241,6 +300,10 @@ export function createPdfConverter(loadTask: PdfTaskLoader = loadBytes) {
 		// cancellation as a corrupt PDF, even when destroy rejects on abort.
 		signal?.throwIfAborted();
 		if (isAbortError(failure)) throw failure;
+		if (result?.kind === "converted" && result.pages.length <= PDF_CACHE_PAGES_PER_FILE &&
+			result.pages.reduce((chars, page) => chars + pageMarkdown(page).length, 0) <= PDF_CACHE_CHARS_PER_FILE) {
+			remember(conversions, key, result.pages.map((page) => ({ ...page })));
+		}
 		return result ?? { kind: "unreadable" };
 	};
 }
@@ -260,13 +323,31 @@ function pageMarkdown(page: PdfPage): string {
 	return page.kind === "text" ? page.markdown : "";
 }
 
+async function readPdfPages(filePath: string, pageSpec: string): Promise<PdfPage[]> {
+	return withPdfFile(filePath, async (file, open) => {
+		const selected = parsePageSpec(pageSpec, file.pageCount ?? (await open()).numPages);
+		const pages = new Map<number, PdfPage>();
+		const missing = selected.filter((number) => !file.pages.has(number));
+		if (missing.length > 0) {
+			for (const page of await documentToMarkdown(await open(), missing)) {
+				pages.set(page.number, page);
+				const chars = pageMarkdown(page).length;
+				if (!file.pages.has(page.number) && file.pages.size < PDF_CACHE_PAGES_PER_FILE &&
+					file.chars + chars <= PDF_CACHE_CHARS_PER_FILE) {
+					file.pages.set(page.number, page);
+					file.chars += chars;
+				}
+			}
+		}
+		return selected.map((number) => (file.pages.get(number) ?? pages.get(number))!);
+	});
+}
+
 /** pdf_extract: Markdown of the requested pages, `--- Page N ---` headed. */
 export async function pdfExtract(filePath: string, pageSpec: string): Promise<string> {
-	const { doc } = await openDocument(filePath);
-	const pages = parsePageSpec(pageSpec, doc.numPages);
+	const pages = await readPdfPages(filePath, pageSpec);
 	if (pages.length === 0) return "No pages selected — page spec matched nothing.";
-	const converted = await documentToMarkdown(doc, pages);
-	return converted.map((page) => `--- Page ${page.number} ---\n${pageMarkdown(page)}`).join("\n");
+	return pages.map((page) => `--- Page ${page.number} ---\n${pageMarkdown(page)}`).join("\n");
 }
 
 export interface PdfSearchHit {
@@ -285,7 +366,6 @@ export async function pdfSearch(
 	opts?: { contextLines?: number; literal?: boolean },
 ): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }> {
 	const contextLines = opts?.contextLines ?? 3;
-	const { doc } = await openDocument(filePath);
 	let pattern: RegExp;
 	if (opts?.literal) {
 		pattern = new RegExp(escapeRegex(query), "i");
@@ -298,7 +378,7 @@ export async function pdfSearch(
 	}
 	const hits: PdfSearchHit[] = [];
 	const pageTexts = new Map<number, string>();
-	for (const page of await documentToMarkdown(doc)) {
+	for (const page of await readPdfPages(filePath, "all")) {
 		const i = page.number;
 		const text = pageMarkdown(page);
 		pageTexts.set(i, text);

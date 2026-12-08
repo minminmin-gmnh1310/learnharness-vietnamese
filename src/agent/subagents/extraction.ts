@@ -6,6 +6,7 @@ import { toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import {
 	FACTORY_SETTINGS,
+	isNotesExtractionConcurrency,
 	ModelsNotConfiguredError,
 	ProviderKeyMissingError,
 	ROLE_SLOT,
@@ -58,9 +59,9 @@ import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
  *                    propositions + chains, ids verbatim) and the
  *                    extractor builds on it — referencing existing ids
  *                    instead of restating, leaning on established
- *                    conclusions as premises. Stretches of one source
- *                    run SERIALLY (each extract reads every earlier
- *                    merge); tree-blind, FULLY TRUSTED — nothing
+ *                    conclusions as premises. Chat batches see every
+ *                    earlier merge. Notes chunks share a snapshot per group;
+ *                    tree-blind, FULLY TRUSTED — nothing
  *                    downstream re-checks it.
  *   auditor (LLM)    never sees the source. Its job is IDENTITY: for each
  *                    NEW proposition, linkTo an existing graph node or
@@ -861,6 +862,7 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	 *  callers wire the live effective settings (extraction-UX redesign,
 	 *  2026-09-24). */
 	getChunkTokens?: () => number;
+	getNotesExtractionConcurrency?: () => number;
 	/** Read once for each source run so its chunks and audit use the same language. */
 	getExtractionLanguage?: () => GraphExtractionLanguage;
 	/** Configured provider id for a role (read without triggering catalog/engine
@@ -932,6 +934,71 @@ export function callUsage(usage: Usage): CallUsage {
 		// tokens leave it unset) — persisted as 0, never dropped.
 		reasoningTokens: usage.reasoning ?? 0,
 	};
+}
+
+function notesBlockEnd(lines: readonly string[], start: number): number {
+	const line = lines[start]!.trimEnd();
+	const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+	if (fence) {
+		for (let i = start + 1; i < lines.length; i++) {
+			const close = /^ {0,3}(`{3,}|~{3,})[\t ]*$/.exec(lines[i]!.trimEnd())?.[1];
+			if (close?.startsWith(fence)) return i + 1;
+		}
+		return lines.length;
+	}
+	const trimmed = line.trimStart();
+	if (trimmed.startsWith("$$") && !trimmed.slice(2).includes("$$")) {
+		for (let i = start + 1; i < lines.length; i++) {
+			if (lines[i]!.trimEnd().endsWith("$$")) return i + 1;
+		}
+		return lines.length;
+	}
+	const divider = lines[start + 1]?.trim();
+	if (line.includes("|") && divider?.includes("|") &&
+		divider.replace(/^\||\|$/g, "").split("|").every((cell) => /^:?-+:?$/.test(cell.trim()))) {
+		let end = start + 2;
+		while (end < lines.length && lines[end]!.includes("|")) end++;
+		return end;
+	}
+	return start + 1;
+}
+
+function isNotesAbort(error: unknown): boolean {
+	return error instanceof Error && error.name === "AbortError";
+}
+
+/** Greedily pack whole Markdown blocks when they fit the chars/4 budget.
+ * Over-budget blocks fall back to lines, including any oversized single line. */
+export function chunkNotes(text: string, budget: number): string[] {
+	if (text.trim().length === 0) return [];
+	const lines = text.split("\n");
+	const maxChars = budget * 4;
+	const chunks: string[] = [];
+	let from = 0;
+	let chars = 0;
+	const flush = (end: number) => {
+		const chunk = lines.slice(from, end).join("\n");
+		if (chunk.trim()) chunks.push(chunk);
+	};
+	const add = (start: number, length: number) => {
+		if (start > from && chars + 1 + length > maxChars) {
+			flush(start);
+			from = start;
+			chars = length;
+		} else {
+			chars += Number(start > from) + length;
+		}
+	};
+	for (let start = 0; start < lines.length;) {
+		const end = notesBlockEnd(lines, start);
+		let length = end - start - 1;
+		for (let i = start; i < end; i++) length += lines[i]!.length;
+		if (length <= maxChars || end === start + 1) add(start, length);
+		else for (let i = start; i < end; i++) add(i, lines[i]!.length);
+		start = end;
+	}
+	flush(lines.length);
+	return chunks;
 }
 
 export function createExtractionPipeline(deps: ExtractionPipelineDeps): ExtractionPipeline {
@@ -1487,32 +1554,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return `SOURCE (the author's personal notes): ${input.filePath}${part}\n\n${input.text}`;
 	}
 
-	/** Chunk the notes text under the same budget the chat path uses
-	 * (owner, 2026-09-28: the whole-file-in-one-call design collapsed a
-	 * weak model — 26 propositions, structure bleed mid-emission).
-	 * Greedy by line, chars/4 like every other estimate in the app; a
-	 * single over-budget line rides alone (never split a line). */
-	function chunkNotes(text: string, budget: number): string[] {
-		if (text.trim().length === 0) return [];
-		const out: string[] = [];
-		let current = "";
-		for (const line of text.split("\n")) {
-			const candidate = current.length === 0 ? line : current + "\n" + line;
-			if (current.length > 0 && Math.ceil(candidate.length / 4) > budget) {
-				out.push(current);
-				current = line;
-			} else {
-				current = candidate;
-			}
-		}
-		if (current.trim().length > 0) out.push(current);
-		return out;
-	}
-
 	async function notesExtract(
 		jobKey: string,
 		language: GraphExtractionLanguage,
 		input: { id: string; filePath: string; text: string; part?: { i: number; n: number } },
+		digest: string,
+		knownIds: ReadonlySet<string>,
 	): Promise<NotesFindings> {
 		// jobKey (per-chunk jobs, owner 2026-09-28): the registry key —
 		// "src#i" for chunk jobs — so the abort signal reaches the call.
@@ -1520,10 +1567,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during a sync gap ends the job here
 		const view = notesView(input);
-		// Same digest law as the chat door (owner, 2026-09-30 evening): the
-		// chunk extractor continues its own source, ids verbatim.
-		const graph = getGraph(graphStore);
-		const digest = sourceDigest(graph, input.id);
 		const prompt = digest === "" ? view : `${digest}\n\n${view}`;
 		console.info(
 			`[extraction ${jobKey}] notes extractor starting (${view.split("\n").length} source lines` +
@@ -1535,7 +1578,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			input.id,
 			language,
 			prompt,
-			new Set(graph.nodes.map((n) => n.id)),
+			knownIds,
 			signal,
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "extractor", callUsage(usage), model);
@@ -1565,18 +1608,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
 			const chunks = chunkNotes(input.text, chunkTokens);
 			console.info(
-				`[extraction ${id}] notes pipeline start (${input.filePath}) — ${chunks.length} chunk(s) of ≤${chunkTokens} tok`,
+				`[extraction ${id}] notes pipeline start (${input.filePath}) — ${chunks.length} chunk(s), ${chunkTokens} tok target`,
 			);
-			// PER-CHUNK JOBS (owner, 2026-09-28), SERIALIZED PER SOURCE (owner,
-			// 2026-09-30 evening): same law as the chat door — chunks run
-			// STRICTLY IN ORDER, each chunk's extractor continuing the
-			// source's digest (everything earlier chunks merged). Cross-source
-			// runs stay parallel; individual worker requests share admission,
-			// while audits serialize through the consistency gate. The
-			// part rides the registry entry (feed suffix "· i/N") only when
-			// the file actually chunked.
+			const configured = deps.getNotesExtractionConcurrency?.();
+			const concurrency = isNotesExtractionConcurrency(configured) ? configured : FACTORY_SETTINGS.graph.notesExtractionConcurrency;
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
-			for (const [chunkIndex, chunk] of chunks.entries()) {
+			async function runChunk(chunkIndex: number, chunk: string, digest: string, knownIds: ReadonlySet<string>, previous: Promise<void>): Promise<PromiseSettledResult<EmissionStats>> {
 				const part = chunks.length > 1 ? { i: chunkIndex + 1, n: chunks.length } : undefined;
 				// The preparation row becomes the first real chunk, retaining
 				// its controller/start time without a separate usage record.
@@ -1591,12 +1628,15 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				// usage persistence can throw and mask the body's AbortError.
 				let chunkSignal: AbortSignal | undefined;
 				try {
-					settled.push({
+					return {
 						status: "fulfilled",
 						value: await runJob({ id, kind: "notes", label: input.filePath, part }, async (jobKey) => {
 							setPhase(jobKey, "extracting", "notes", input.filePath, part);
 							chunkSignal = runningExtractions.get(jobKey)?.controller.signal;
-							const findings = await notesExtract(jobKey, extractionLanguage, { ...input, text: chunk, part });
+							const findings = await notesExtract(jobKey, extractionLanguage, { ...input, text: chunk, part }, digest, knownIds);
+							setPhase(jobKey, "waiting", "notes", input.filePath, part);
+							await previous;
+							chunkSignal?.throwIfAborted();
 							// SERIALIZED AUDIT (owner, 2026-09-28): audit + merge one
 							// at a time, process-wide — the auditor explores the graph
 							// as it stands AFTER every earlier job's merge. Reacquired
@@ -1624,10 +1664,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								return merged;
 							});
 						}),
-					});
+					};
 				} catch (err) {
 					let failure = err;
-					if (chunkSignal?.aborted && !(err instanceof Error && err.name === "AbortError")) {
+					if (chunkSignal?.aborted && !isNotesAbort(err)) {
 						// Notes-only: never start a fresh chunk after user cancellation,
 						// even when usage cleanup replaced the original abort rejection.
 						// Keep the secondary failure visible in the final import error.
@@ -1635,18 +1675,33 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 						aborted.name = "AbortError";
 						failure = aborted;
 					}
-					settled.push({ status: "rejected", reason: failure });
-					// Same source-wide-abort law as the chat door: stop the
-					// run; isolated failures keep going.
-					if (failure instanceof Error && failure.name === "AbortError") break;
+					if (isNotesAbort(failure)) abortExtraction(id);
+					return { status: "rejected", reason: failure };
 				}
+			}
+			// Extractors see the graph at the start of their group. Only the audit
+			// and merge need the live graph, and their order follows the file.
+			for (let start = 0; start < chunks.length; start += concurrency) {
+				const graph = getGraph(graphStore);
+				const digest = sourceDigest(graph, id);
+				const knownIds = new Set(graph.nodes.map((node) => node.id));
+				let previous = Promise.resolve();
+				const jobs = chunks.slice(start, start + concurrency).map((chunk, offset) => {
+					const job = runChunk(start + offset, chunk, digest, knownIds, previous);
+					// An early failure cannot let a later audit overtake a still-running predecessor.
+					previous = Promise.all([previous, job]).then(() => {});
+					return job;
+				});
+				const group = await Promise.all(jobs);
+				settled.push(...group);
+				if (group.some((result) => result.status === "rejected" && isNotesAbort(result.reason))) break;
 			}
 			const stats = aggregateJobs(id, settled);
 			// Completion is a chunk-status contract, never a node-count test.
 			// Zero findings (and an empty file after the readiness gate) are valid.
 			const rejected = settled.filter((r) => r.status === "rejected");
 			if (rejected.length > 0 || settled.length !== chunks.length) {
-				const aborted = rejected.some((r) => r.reason instanceof Error && r.reason.name === "AbortError");
+				const aborted = rejected.some((r) => isNotesAbort(r.reason));
 				const outcome = aborted ? "aborted" : settled.some((r) => r.status === "fulfilled") ? "partial" : "failed";
 				const details = rejected.map((r) => r.reason instanceof Error ? r.reason.message : String(r.reason)).join("; ");
 				throw new NotesImportError(outcome, mergedStats, details || "Notes import did not complete");
@@ -1659,7 +1714,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		} catch (err) {
 			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
-			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
+			throw new NotesImportError(isNotesAbort(err) ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });
 		}
 	}

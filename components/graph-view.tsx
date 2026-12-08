@@ -829,6 +829,7 @@ export function GraphChromeRow({
 	onQuery,
 	noMatch,
 	importing,
+	importProgress,
 	searchInputRef,
 	onImportFiles,
 	settings,
@@ -842,6 +843,7 @@ export function GraphChromeRow({
 	 *  wrapper — it owns visibleIds + the snapshot). */
 	noMatch: boolean;
 	importing: boolean;
+	importProgress?: ReturnType<typeof useNotesImport>["progress"];
 	searchInputRef: React.RefObject<HTMLInputElement | null>;
 	onImportFiles: (files: FileList | null) => void;
 	settings: GraphRenderSettings;
@@ -895,7 +897,7 @@ export function GraphChromeRow({
 				</div>
 			{/* Import notes — its own container (36px, header band); ALWAYS
 			    rendered (the empty-graph ruling above — the entry point). */}
-			<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
+			<NotesImportControl importing={importing} progress={importProgress} onImportFiles={onImportFiles} />
 			{!isEmpty && (
 				// Rendering settings — own component; the gear toggles it. The
 				// gear sits at the far right (owner, round 3) so its panel drops
@@ -1142,7 +1144,7 @@ export function GraphView({
 			setTimeout(() => refreshActivity(), 600);
 		},
 	});
-	const { importing, onImportFiles } = notesImport;
+	const { importing, progress, onImportFiles } = notesImport;
 
 	// Background pipeline status: read /api/graph/status; whenever a run
 	// LEAVES the feed (finished / aborted / failed), refetch the graph.
@@ -1641,6 +1643,7 @@ export function GraphView({
 					onQuery={setQuery}
 					noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
 					importing={importing}
+					importProgress={progress}
 					searchInputRef={searchInputRef}
 					onImportFiles={onImportFiles}
 					settings={settings}

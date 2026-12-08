@@ -33,6 +33,7 @@ import { detectSupportedImageMimeTypeFromFile, processImage } from "../image-pro
 
 const MAX_LINES = 2000;
 const MAX_BYTES = 50 * 1024;
+const MARKDOWN_MAX_BYTES = 64 * 1024;
 
 const readInput = Type.Object({
 	path: Type.String({ minLength: 1, description: "Path to the file to read (relative or absolute)" }),
@@ -62,45 +63,57 @@ function truncateUtf8Bytes(text: string, maxBytes: number): string {
 }
 
 /** Slice + truncate the text body, pi's continuation-notice style. */
-function readTextSlice(text: string, offset: number | undefined, limit: number | undefined): string {
+function readTextSlice(text: string, offset: number | undefined, limit: number | undefined, markdown: boolean): string {
 	const allLines = text.split("\n");
 	const totalLines = allLines.length;
 	const startLine = offset ? Math.max(0, offset - 1) : 0;
 	if (startLine >= totalLines) {
 		throw new Error(`Offset ${offset} is beyond end of file (${totalLines} lines total)`);
 	}
-	// honor an explicit limit first (never beyond EOF)
-	let selected = allLines.slice(startLine, limit !== undefined ? startLine + limit : totalLines);
-	// then the 2000-line ceiling
-	let truncatedBy: "lines" | "bytes" | null = null;
-	if (selected.length > MAX_LINES) {
-		selected = selected.slice(0, MAX_LINES);
-		truncatedBy = "lines";
+	const maxBytes = markdown ? MARKDOWN_MAX_BYTES : MAX_BYTES;
+	const requestedEnd = Math.min(startLine + (limit ?? totalLines), totalLines);
+	const lineCap = Math.min(startLine + MAX_LINES, requestedEnd);
+	let end = startLine;
+	let bytes = 0;
+	for (; end < lineCap; end++) {
+		bytes += Buffer.byteLength(allLines[end]!, "utf-8") + Number(end > startLine);
+		if (bytes > maxBytes) break;
 	}
-	// then the 50KB ceiling
-	if (Buffer.byteLength(selected.join("\n"), "utf-8") > MAX_BYTES) {
-		while (selected.length > 0 && Buffer.byteLength(selected.join("\n"), "utf-8") > MAX_BYTES) {
-			selected.pop();
-		}
-		if (selected.length === 0) {
-			const head = truncateUtf8Bytes(allLines[startLine]!, MAX_BYTES);
-			const nextOffset = startLine + 2;
-			const continuation = nextOffset <= totalLines ? ` Use offset=${nextOffset} to continue.` : "";
-			return `${head}\n\n[Showing line ${startLine + 1} of ${totalLines} (truncated at ${formatSize(MAX_BYTES)} limit; remainder of line omitted).${continuation}]`;
-		}
-		truncatedBy = "bytes";
+	const withOutline = (body: string) => markdown && (startLine > 0 || end < totalLines)
+		? `${body}\n\n${markdownOutline(allLines)}` : body;
+	if (end === startLine) {
+		const head = truncateUtf8Bytes(allLines[startLine]!, maxBytes);
+		const nextOffset = startLine + 2;
+		const continuation = nextOffset <= totalLines ? ` Use offset=${nextOffset} to continue.` : "";
+		return withOutline(`${head}\n\n[Showing line ${startLine + 1} of ${totalLines} (truncated at ${formatSize(maxBytes)} limit; remainder of line omitted).${continuation}]`);
 	}
-	if (truncatedBy === null) {
-		const remaining = totalLines - (startLine + selected.length);
-		if (remaining > 0) {
-			return `${selected.join("\n")}\n\n[${remaining} more lines in file. Use offset=${startLine + selected.length + 1} to continue.]`;
-		}
-		return selected.join("\n");
+	const body = allLines.slice(startLine, end).join("\n");
+	if (end < requestedEnd) {
+		const reason = end < lineCap ? `${formatSize(maxBytes)} limit` : `${MAX_LINES} line limit`;
+		return withOutline(`${body}\n\n[Showing lines ${startLine + 1}-${end} of ${totalLines} (${reason}). Use offset=${end + 1} to continue.]`);
 	}
-	const endLineDisplay = startLine + selected.length;
-	const reason =
-		truncatedBy === "lines" ? `${MAX_LINES} line limit` : `${formatSize(MAX_BYTES)} limit`;
-	return `${selected.join("\n")}\n\n[Showing lines ${startLine + 1}-${endLineDisplay} of ${totalLines} (${reason}). Use offset=${endLineDisplay + 1} to continue.]`;
+	if (end < totalLines) {
+		return withOutline(`${body}\n\n[${totalLines - end} more lines in file. Use offset=${end + 1} to continue.]`);
+	}
+	return withOutline(body);
+}
+
+function markdownOutline(lines: readonly string[]): string {
+	const headings: string[] = [];
+	let fence: string | undefined;
+	for (const [index, line] of lines.entries()) {
+		const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.trimEnd());
+		if (fence) {
+			if (marker && marker[1]!.startsWith(fence) && marker[2] === "") fence = undefined;
+			continue;
+		}
+		if (marker) { fence = marker[1]; continue; }
+		const heading = /^ {0,3}#{1,6}[\t ]+(.+)/.exec(line);
+		if (!heading) continue;
+		if (headings.length === 20) { headings.push("… (outline limited to 20 headings)"); break; }
+		headings.push(`- offset=${index + 1} ${heading[1]!.trim().slice(0, 160)}`);
+	}
+	return [`[Markdown file: ${lines.length} lines total${headings.length === 0 ? "" : "; headings:"}`, ...headings, "]"].join("\n");
 }
 
 /**
@@ -120,7 +133,7 @@ export function createReadTool(model?: ReadModel): AgentTool<typeof readInput> {
 	return {
 		name: "read",
 		label: "read",
-		description: `Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50.0KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete. File access settings and protected-location denials apply; use ls without a path to discover allowed folders when restricted.`,
+		description: `Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50.0KB (64.0KB for Markdown), whichever is hit first. Use offset/limit for large files. Partial Markdown reads list headings with offsets. When you need the full file, continue with offset until complete. File access settings and protected-location denials apply; use ls without a path to discover allowed folders when restricted.`,
 		parameters: readInput,
 		execute: serverExecute("read", readInput, async ({ path: rawPath, offset, limit }, { signal }): Promise<string | ImageFileResult> => {
 			const absolute = resolveSourcePath(rawPath);
@@ -140,7 +153,7 @@ export function createReadTool(model?: ReadModel): AgentTool<typeof readInput> {
 					...(processed.ok ? { images: [{ data: processed.data, mimeType: processed.mimeType }] } : {}),
 				};
 			}
-			return readTextSlice(buffer.toString("utf-8"), offset, limit);
+			return readTextSlice(buffer.toString("utf-8"), offset, limit, /\.(?:md|markdown)$/i.test(absolute));
 		}),
 	};
 }

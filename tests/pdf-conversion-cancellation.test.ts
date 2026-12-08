@@ -69,6 +69,23 @@ describe("native PDF opening cancellation", () => {
 });
 
 describe("PDF conversion cooperative cancellation", () => {
+	it("reuses conversion by content hash and checks page limits and cancellation on a cache hit", async () => {
+		let opens = 0;
+		const convert = createPdfConverter(() => {
+			opens++;
+			return { promise: Promise.resolve(fakeDoc(async (number) => emptyPage(number))), destroy: async () => {} };
+		});
+		const bytes = Uint8Array.of(1, 2, 3);
+		const result = await convert(bytes, 3);
+		assert.equal(result.kind, "converted");
+		assert.deepEqual(await convert(bytes.slice(), 3), result);
+		assert.deepEqual(await convert(bytes.slice(), 1), { kind: "too-long", pageCount: 2 });
+		await assert.rejects(() => convert(bytes.slice(), 3, { signal: AbortSignal.abort() }), { name: "AbortError" });
+		assert.equal(opens, 1);
+		await convert(Uint8Array.of(1, 2, 4), 3);
+		assert.equal(opens, 2, "changed bytes require a new conversion");
+	});
+
 	it("pre-aborted calls preserve the exact reason and never invoke the loader", async () => {
 		let opens = 0;
 		const convert = createPdfConverter(() => { opens++; throw new Error("must not open"); });

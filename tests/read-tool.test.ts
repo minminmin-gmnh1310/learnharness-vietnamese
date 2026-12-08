@@ -126,6 +126,25 @@ describe("read tool — text semantics", () => {
 		const out = (await run({ path: file, limit: 4 })).text;
 		assert.match(out, /\[6 more lines in file\. Use offset=5 to continue\.\]/);
 	});
+
+	it("reads a Markdown excerpt between 50 and 64 KiB whole", async () => {
+		const body = Array.from({ length: 260 }, (_, i) => `${i} ${"học ".repeat(40)}`).join("\n");
+		assert.ok(Buffer.byteLength(body) > 50 * 1024 && Buffer.byteLength(body) < 64 * 1024);
+		assert.equal((await run({ path: write("lecture.md", body) })).text, body);
+	});
+
+	it("gives heading offsets beyond a partial Markdown read and skips fenced headings", async () => {
+		const lines = ["# Lec 1", "~~~sh", "# shell comment", "~~~", ...Array.from({ length: 400 }, () => "x".repeat(200)), "## Lec 2", "Taylor series"];
+		const file = write("outline.markdown", lines.join("\n"));
+		const out = (await run({ path: file })).text;
+		assert.match(out, /64\.0KB limit/);
+		const outline = out.slice(out.indexOf("[Markdown file:"));
+		assert.match(outline, /406 lines total/);
+		assert.match(outline, /offset=1 Lec 1/);
+		assert.match(outline, /offset=405 Lec 2/);
+		assert.doesNotMatch(outline, /shell comment/);
+		assert.match((await run({ path: file, offset: 405, limit: 2 })).text, /^## Lec 2\nTaylor series/);
+	});
 });
 
 describe("read tool — image semantics (native content parts)", () => {

@@ -15,13 +15,15 @@ const unsupportedSummary = (extensions: readonly string[]): string =>
 	`Skipped ${extensions.length} ${extensions.length === 1 ? "file that isn't" : "files that aren't"} text, Markdown, or PDF (${[...new Set(extensions)].join(", ")}).`;
 const unsafeSummary = (count: number): string =>
 	`Skipped ${count} ${count === 1 ? "file with a name" : "files with names"} the import can't use (e.g. a ':' in the name).`;
+export interface ImportProgress { completed: number; total: number }
 export interface ImportQueueSnapshot {
 	importing: boolean;
 	errors: string[];
 	notices: string[];
 	completion: number;
+	progress: ImportProgress;
 }
-export const EMPTY_IMPORT_QUEUE: ImportQueueSnapshot = { importing: false, errors: [], notices: [], completion: 0 };
+export const EMPTY_IMPORT_QUEUE: ImportQueueSnapshot = { importing: false, errors: [], notices: [], completion: 0, progress: { completed: 0, total: 0 } };
 
 /** PR198's refill-on-completion, one-request-per-file transport, extended to
  * accept later selections. One instance per page, NOT three workers per click.
@@ -31,11 +33,15 @@ export function createNotesImportQueue(post: (files: readonly File[]) => Promise
 	const pending: { file: File; index: number }[] = [];
 	const failures = new Map<number, string>();
 	const notices = new Map<number, string>();
-	let active = 0, sequence = 0;
+	let active = 0, sequence = 0, completedFiles = 0;
 	let snapshot = EMPTY_IMPORT_QUEUE;
 	const ordered = (map: Map<number, string>) => [...map].sort(([a], [b]) => a - b).map(([, text]) => text);
 	const publish = (completed = false) => {
-		snapshot = { importing: active > 0 || pending.length > 0, errors: ordered(failures), notices: ordered(notices), completion: snapshot.completion + Number(completed) };
+		snapshot = {
+			importing: active > 0 || pending.length > 0,
+			errors: ordered(failures), notices: ordered(notices), completion: snapshot.completion + Number(completed),
+			progress: { completed: completedFiles, total: completedFiles + active + pending.length },
+		};
 		for (const listener of [...listeners]) listener();
 	};
 	// Normalize a synchronously throwing transport to the same async settlement.
@@ -57,6 +63,7 @@ export function createNotesImportQueue(post: (files: readonly File[]) => Promise
 					failures.set(index, `${notesPath(file)}: ${error instanceof Error ? error.message : String(error)}`);
 				} finally {
 					active--;
+					completedFiles++;
 					pump();
 					publish(active === 0 && pending.length === 0);
 				}
@@ -68,7 +75,7 @@ export function createNotesImportQueue(post: (files: readonly File[]) => Promise
 		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
 		append(files: readonly File[]) {
 			if (files.length === 0) return;
-			if (!snapshot.importing) { failures.clear(); notices.clear(); sequence = 0; }
+			if (!snapshot.importing) { failures.clear(); notices.clear(); sequence = 0; completedFiles = 0; }
 			// Unsafe names and unsupported types are summed up per pick; each summary sits where its first file was.
 			const unsafe: number[] = [], unsupported: { index: number; extension: string }[] = [];
 			for (const file of files) {

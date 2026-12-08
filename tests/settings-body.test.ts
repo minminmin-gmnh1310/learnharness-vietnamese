@@ -196,6 +196,10 @@ describe("parseAppearanceSettingsBody", () => {
 });
 
 describe("parseGraphSettingsBody", () => {
+	it("accepts a bounded per-file concurrency setting", () => {
+		assert.deepEqual(parseGraphSettingsBody({ notesExtractionConcurrency: 1 }), { ok: true, settings: { notesExtractionConcurrency: 1 } });
+		for (const value of [0, 4, 2.5, "2"]) assert.equal(parseGraphSettingsBody({ notesExtractionConcurrency: value }).ok, false);
+	});
 	it("accepts both extraction languages and leaves a missing language unset", () => {
 		assert.deepEqual(parseGraphSettingsBody({ extractionLanguage: "vi" }), { ok: true, settings: { extractionLanguage: "vi" } });
 		assert.deepEqual(parseGraphSettingsBody({ extractionLanguage: "en" }), { ok: true, settings: { extractionLanguage: "en" } });

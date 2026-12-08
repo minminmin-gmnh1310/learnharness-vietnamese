@@ -529,6 +529,8 @@ export interface GraphSettings {
 	 *  delays extraction — the user's stated cost/thoroughness tradeoff,
 	 *  not a misconfiguration to police. */
 	extractionChunkTokens?: number;
+	/** Concurrent notes extractors per file. Set to 1 for fresh graph IDs on every chunk. */
+	notesExtractionConcurrency?: number;
 }
 
 /**
@@ -625,7 +627,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, extractionLanguage: "vi" },
+	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, extractionLanguage: "vi", notesExtractionConcurrency: 3 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 
@@ -921,7 +923,12 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	if (typeof rawTokens === "number" && Number.isFinite(rawTokens) && rawTokens > 0) {
 		out.extractionChunkTokens = Math.max(EXTRACTION_CHUNK_TOKENS_FLOOR, Math.floor(rawTokens));
 	}
+	if (isNotesExtractionConcurrency(raw.notesExtractionConcurrency)) out.notesExtractionConcurrency = raw.notesExtractionConcurrency;
 	return out;
+}
+
+export function isNotesExtractionConcurrency(value: unknown): value is number {
+	return value === 1 || value === 2 || value === 3;
 }
 
 /** clamp-never-reject (the sanitizer's discipline): a finite positive

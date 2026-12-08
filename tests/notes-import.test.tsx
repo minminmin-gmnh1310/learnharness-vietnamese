@@ -74,7 +74,7 @@ for (const outcome of ["completed", "failed", "partial", "aborted", "busy"] as c
 	globalThis.fetch = async () => Response.json({ results: [result] });
 	await mount(); await submit([file]);
 	assert.equal(current.importing, false); assert.equal(starts, 1); assert.equal(finishes, 1);
-	assert.deepEqual(Object.keys(current).sort(), ["errors", "importing", "notices", "onImportFiles"]);
+	assert.deepEqual(Object.keys(current).sort(), ["errors", "importing", "notices", "onImportFiles", "progress"]);
 	const html = host!.innerHTML;
 	assert.doesNotMatch(html, /<button|<section|<ul|border|bg-card|rounded|shadow|Retry|Dismiss|Import complete/);
 	if (outcome === "completed") { assert.equal(html, ""); assert.deepEqual(current.errors, []); }
@@ -179,8 +179,9 @@ it("graph menu clearly distinguishes extraction from lesson material, above unch
 	assert.deepEqual(selected, [], "opening either picker itself never enqueues work");
 });
 it("busy graph action names extraction, and preserves the enabled queue picker", () => {
-	const html = renderToStaticMarkup(<NotesImportControl importing onImportFiles={() => {}} />);
-	assert.match(html, /Extracting…/);
+	const html = renderToStaticMarkup(<NotesImportControl importing progress={{ completed: 2, total: 5 }} onImportFiles={() => {}} />);
+	assert.match(html, /Extracting… 2\/5/);
+	assert.match(html, /aria-live="polite"/);
 	assert.doesNotMatch(html, /Import notes|Importing…|disabled/);
 });
 

@@ -15,6 +15,34 @@ import { tinyPdf } from "./helpers/tiny-pdf.ts";
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
 
 describe("pdf-ops — the pdfjs text layer", () => {
+	it("reuses requested page text, probe and info until the attached file changes", async (t) => {
+		using folder = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "lh-pdf-cache-"));
+		const file = path.join(folder.path, "attached.pdf");
+		const page = (text: string) => ({ runs: [{ text, x: 72, y: 720 }] });
+		fs.writeFileSync(file, tinyPdf([page("Before"), page("Second page")]));
+		const handle = await fs.promises.open(file, "r");
+		const reads = t.mock.method(Object.getPrototypeOf(handle), "readFile");
+		await handle.close();
+		await pdfProbe(file);
+		assert.equal((await pdfInfo(file)).page_count, 2);
+		assert.match(await pdfExtract(file, "1"), /Before/);
+		assert.equal(reads.mock.callCount(), 3);
+		assert.match(await pdfExtract(file, "1"), /Before/);
+		assert.equal(reads.mock.callCount(), 3, "a second selected-page read only uses cached text");
+		assert.equal((await pdfSearch(file, "Second page")).hits[0]?.page, 2);
+		assert.equal(reads.mock.callCount(), 4, "search opens the file to fill the one missing page");
+		await pdfProbe(file);
+		await pdfInfo(file);
+		assert.match(await pdfExtract(file, "2"), /Second page/);
+		assert.equal((await pdfSearch(file, "Before")).hits[0]?.page, 1);
+		assert.equal(reads.mock.callCount(), 4);
+		fs.writeFileSync(file, tinyPdf([page("After!")]));
+		assert.match(await pdfExtract(file, "1"), /After!/);
+		assert.equal((await pdfInfo(file)).page_count, 1);
+		assert.equal((await pdfSearch(file, "Before")).hits.length, 0);
+		assert.equal(reads.mock.callCount(), 6);
+	});
+
 	it("pdfInfo triages every page (count, text lengths, image counts, math density)", async () => {
 		const info = await pdfInfo(FIXTURE);
 		assert.equal(info.page_count, 3);

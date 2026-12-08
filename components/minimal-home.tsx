@@ -128,7 +128,7 @@ export function MinimalHome({
 
 	// Refetch even after incomplete imports: earlier writes and spend remain.
 	const notesImport = useNotesImport({ onFinish: readState });
-	const { importing, onImportFiles } = notesImport;
+	const { importing, progress, onImportFiles } = notesImport;
 
 	const teachSessions = chats.filter((c) => c.kind === "teach").length;
 	const practiceSessions = chats.filter((c) => c.kind === "practice").length;
@@ -170,7 +170,7 @@ export function MinimalHome({
 							</button>
 						</Hint>
 					</div>
-					<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
+					<NotesImportControl importing={importing} progress={progress} onImportFiles={onImportFiles} />
 				</div>
 				<NotesImportErrors errors={notesImport.errors} />
 				<NotesImportNotices notices={notesImport.notices} />

@@ -44,6 +44,7 @@ import type {
 import type { GraphStore } from "../src/core/ports.ts";
 import {
 	abortExtraction,
+	chunkNotes,
 	clearExtractionError,
 	createExtractionPipeline,
 	extractionError,
@@ -2015,11 +2016,9 @@ describe("per-chunk parallel jobs (owner, 2026-09-28)", () => {
 	const wideText = () =>
 		Array.from({ length: 8 }, (_, i) => `note ${i}: ${"x".repeat(90)}`).join("\n");
 
-	it("one job per chunk, SERIALIZED per source: the registry shows one live row at a time, and a source-wide abort ends the run", async () => {
+	for (const concurrency of [1, 3]) it(`cancels every running notes chunk and stops before the next group at concurrency ${concurrency}`, async () => {
 		const ledgers = memoryLedgers();
-		// The extractor call hangs until its ABORT — the observation window:
-		// the parked chunk-1 job must be the ONLY live row (later chunks
-		// mint only when their turn comes, digest order, owner 2026-09-30).
+		// Park active extractors until the test cancels the source.
 		const abortingStep: FauxResponseStep = (_context, options) =>
 			new Promise((_resolve, reject) => {
 				const sig = options?.signal;
@@ -2037,13 +2036,14 @@ describe("per-chunk parallel jobs (owner, 2026-09-28)", () => {
 			engineFor: (role) =>
 				role === "extractor" ? fauxEngine([abortingStep]) : submitModel("submit_review", { links: [] }),
 			getChunkTokens: () => 20,
+			getNotesExtractionConcurrency: () => concurrency,
 		});
 		const runPromise = pipeline.importNotes({ filePath: "/vault/parallel.md", text: wideText() });
 
 		const srcId = extractionStatuses().find((r) => r.chatId.startsWith("src_"))!.chatId;
 		await until(() => extractionStatuses().some((r) => r.chatId === srcId && r.phase === "extracting"), 500);
 		const rows = extractionStatuses().filter((r) => r.chatId === srcId);
-		assert.equal(rows.length, 1, "one live row — the source's chunks run strictly in order");
+		assert.equal(rows.length, concurrency);
 		assert.equal(rows[0]!.phase, "extracting");
 		assert.deepEqual(rows[0]!.part, { i: 1, n: 8 }, "the row carries its part");
 
@@ -2053,63 +2053,74 @@ describe("per-chunk parallel jobs (owner, 2026-09-28)", () => {
 		await assert.rejects(runPromise, (error) => error instanceof NotesImportError && error.outcome === "aborted");
 		assert.equal(extractionStatuses().filter((r) => r.chatId === srcId).length, 0, "all rows leave the registry");
 		assert.equal(ledgers.readNodes().length, 0, "nothing merged");
-		// Per-job usage: the ONE minted job persisted its (failed) spend.
+		// Only jobs from the first group persisted usage.
 		const source = ledgers.readSources().find((src) => src.id === srcId)!;
-		assert.equal(source.extractions?.length, 1, "only the aborted job bills — later chunks never ran");
+		assert.equal(source.extractions?.length, concurrency);
 		assert.ok(source.extractions!.every((entry) => entry.stats === undefined), "no job merged — no stats");
 	});
 
-	it("parallel extracts, serialized audits: extractor concurrency peaks at the cap, the auditor NEVER overlaps", async () => {
+	it("bounds parallel extraction and audits in source order even if later chunks finish first", async () => {
 		const ledgers = memoryLedgers();
-		let extractInFlight = 0;
-		let extractPeak = 0;
-		let auditInFlight = 0;
-		let auditPeak = 0;
-		// Hand-built submit messages (findingsStep()/passThroughAuditStep()
-		// are step FACTORIES — the slow wrapper must return messages).
-		const findingsMessage = fauxAssistantMessage(
-			[fauxToolCall("submit_findings", FINDINGS as unknown as ToolCall["arguments"], { id: "findings-call" })],
-			{ stopReason: "toolUse" },
-		);
-		const reviewMessage = fauxAssistantMessage(
-			[fauxToolCall("submit_review", { links: [] } as unknown as ToolCall["arguments"], { id: "review-call" })],
-			{ stopReason: "toolUse" },
-		);
-		const slowExtract: FauxResponseStep = async () => {
-			extractInFlight++;
-			extractPeak = Math.max(extractPeak, extractInFlight);
-			await sleep(5);
-			extractInFlight--;
-			return findingsMessage;
+		const views = new Map<number, string>();
+		const released: Array<() => void> = [];
+		const gates = Array.from({ length: 3 }, (_, i) => new Promise<void>((resolve) => { released[i] = resolve; }));
+		const auditOrder: number[] = [];
+		const extract: FauxResponseStep = async (context) => {
+			const view = capturedView(context);
+			const part = Number(/part (\d+)\/8/.exec(view)?.[1]);
+			assert.ok(part > 0);
+			views.set(part, view);
+			await gates[part - 1];
+			const propositions = NOTES_FINDINGS.propositions.map((p) => ({ ...p, name: `Unique-${part}`, statement: `Statement for part ${part}` }));
+			return fauxAssistantMessage([fauxToolCall("submit_findings", { propositions, chains: [] })], { stopReason: "toolUse" });
 		};
-		const slowAudit: FauxResponseStep = async () => {
-			auditInFlight++;
-			auditPeak = Math.max(auditPeak, auditInFlight);
-			await sleep(5);
-			auditInFlight--;
-			return reviewMessage;
+		const audit: FauxResponseStep = (context) => {
+			auditOrder.push(Number(/Unique-(\d+)/.exec(capturedView(context))?.[1]));
+			return fauxAssistantMessage([fauxToolCall("submit_review", { links: [] })], { stopReason: "toolUse" });
 		};
 		const pipeline = createExtractionPipeline({
 			chatStore,
 			graphStore: ledgers,
-			engineFor: (role) =>
-				role === "extractor" ? fauxEngine([slowExtract]) : fauxEngine([slowAudit]),
+			engineFor: (role) => fauxEngine([role === "extractor" ? extract : audit]),
 			getChunkTokens: () => 20,
 		});
-		const stats = await pipeline.importNotes({ filePath: "/vault/parallel-2.md", text: wideText() });
+		const run = pipeline.importNotes({ filePath: "/vault/parallel-2.md", text: wideText() });
+		try {
+			await until(() => views.size === 3);
+			released[2]!();
+			released[1]!();
+			await until(() => extractionStatuses().filter((row) => row.phase === "waiting" && row.label === "/vault/parallel-2.md").length === 2);
+			assert.equal(views.size, 3);
+			assert.deepEqual(auditOrder, []);
+		} finally {
+			for (const release of released) release();
+			await run;
+		}
+		assert.deepEqual(await run, { nodes: 8, chains: 0 });
+		assert.deepEqual(auditOrder, [1, 2, 3, 4, 5, 6, 7, 8]);
+		assert.deepEqual(ledgers.readNodes().map((node) => node.name), auditOrder.map((part) => `Unique-${part}`));
+		assert.doesNotMatch(views.get(3)!, /Unique-1/);
+		assert.match(views.get(4)!, /Unique-1/);
+		assert.match(views.get(4)!, /Unique-3/);
+	});
+});
 
-		// SERIALIZED PER SOURCE (owner, 2026-09-30 evening): one source's
-		// chunks run strictly in order — each extractor continues the
-		// digest of every earlier merge, so the peak within one source is
-		// ONE concurrent extract. Cross-source runs still parallelize;
-		// their model requests share the configured worker admission pool.
-		assert.equal(extractPeak, 1, "one source, one extract at a time — strict order");
-		assert.equal(auditPeak, 1, "audits serialize behind the gate — never two at once");
-		// Identical findings in every chunk, one merge PER chunk (jobs are
-		// independent — owner, 2026-09-29): 8 chunks × 2 propositions,
-		// 8 × 1 chain. The auditor's links, not the merger, dedupe identity.
-		assert.deepEqual(stats, { nodes: 16, chains: 8 });
-		assert.equal(ledgers.readNodes().length, 16);
+describe("notes chunk boundaries", () => {
+	for (const [kind, block] of [
+		["backtick fence", "````js\n```\nconst n = 3;\n````"],
+		["tilde fence", "~~~python\n# not a heading\nprint(1)\n~~~"],
+		["table", "| A | B |\n| :--- | ---: |\n| 3 | 4 |"],
+		["display math", "$$\n\\sum_{i=1}^n i = n(n+1)/2\n$$"],
+	]) it(`keeps a ${kind} within one chunk if it fits`, () => {
+		const text = ["a".repeat(44), block, "b".repeat(44)].join("\n");
+		const chunks = chunkNotes(text, 12);
+		assert.deepEqual(chunks, ["a".repeat(44), block, "b".repeat(44)]);
+	});
+	it("falls back to complete lines for a block larger than the budget", () => {
+		const text = ["~~~", "a".repeat(24), "b".repeat(24), "~~~"].join("\n");
+		const chunks = chunkNotes(text, 8);
+		assert.equal(chunks.join("\n"), text);
+		assert.ok(chunks.every((chunk) => chunk.length <= 32));
 	});
 });
 
@@ -2657,7 +2668,7 @@ describe("notes import completion and retry reliability", () => {
 		const ledgers = memoryLedgers();
 		let calls = 0;
 		const pipeline = createExtractionPipeline({
-			chatStore, graphStore: ledgers, getChunkTokens: () => 1,
+			chatStore, graphStore: ledgers, getChunkTokens: () => 1, getNotesExtractionConcurrency: () => 1,
 			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : submitModel("submit_findings", NOTES_FINDINGS, () => {
 				calls++;
 				if (calls === 2) abortExtraction(ledgers.readSources()[0]!.id);
@@ -2679,7 +2690,7 @@ describe("notes import completion and retry reliability", () => {
 			ledgers.appendSourceUsage(id, entry);
 		} };
 		const pipeline = createExtractionPipeline({
-			chatStore, graphStore, getChunkTokens: () => 1,
+			chatStore, graphStore, getChunkTokens: () => 1, getNotesExtractionConcurrency: () => 1,
 			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : submitModel("submit_findings", NOTES_FINDINGS, () => {
 				calls++;
 				if (calls === abortAt) {
@@ -2711,7 +2722,7 @@ describe("notes import completion and retry reliability", () => {
 			ledgers.appendSourceUsage(id, entry);
 		} };
 		const pipeline = createExtractionPipeline({
-			chatStore, graphStore, getChunkTokens: () => 1,
+			chatStore, graphStore, getChunkTokens: () => 1, getNotesExtractionConcurrency: () => 1,
 			engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : submitModel("submit_findings", NOTES_FINDINGS, () => { calls++; }),
 		});
 		await assert.rejects(pipeline.importNotes({ ...input, text: "first chunk\nsecond chunk\nthird chunk" }), (error) => {
