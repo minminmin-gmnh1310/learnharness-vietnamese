@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -104,7 +104,8 @@ import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
-import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
+import { isSubagentSteer, newestLearnerTurnFrom, sameTranscriptRow } from "./transcript-rows";
+import type { LhViewMessage } from "@/src/core";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
@@ -229,12 +230,263 @@ export function retryFailedResponse(
 
 /** useLayoutEffect that is silent during SSR (client components still render on the server in Next). */
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+const TRANSCRIPT_PAGE_SIZE = 20;
 
 /** A wake-pipeline steer message: user-role delivery whose metadata marks it
  * as a sub-agent result — rendered as an artifact card, never a bubble. */
 /** The quiet system line (custom-message scheme rendering): centered, muted,
  *  small — the transcript's voice for events that are not speech (wake
  *  scaffolding). */
+type TranscriptQuestion = ReturnType<typeof malformedQuestionsOf>[number];
+
+interface TranscriptMessageProps {
+	message: LhViewMessage;
+	mi: number;
+	chatId: string;
+	older: boolean;
+	teachingStep: number | null;
+	activeMarkdownPartId: string | undefined;
+	dockQuestionId: string | undefined;
+	anchors: Readonly<Record<number, string>>;
+	problemSnapshots: Readonly<Record<number, ReturnType<typeof pluginProblemById>>>;
+	malformedQuestions: Readonly<Record<number, TranscriptQuestion>>;
+	retryBlocked: boolean;
+	compacting: boolean;
+	sideButtons: Readonly<Record<number, { id: string; hasHistory: boolean }>>;
+	onOpenSide: (id: string, element: HTMLElement) => void;
+	onRetryQuestion: (question: TranscriptQuestion) => void;
+	onOpenPlan: () => void;
+}
+
+const TranscriptMessage = memo(function TranscriptMessage({
+	message: m, mi, chatId, older, teachingStep, activeMarkdownPartId, dockQuestionId,
+	anchors, problemSnapshots, malformedQuestions, retryBlocked, compacting,
+	sideButtons, onOpenSide, onRetryQuestion, onOpenPlan,
+}: TranscriptMessageProps) {
+	const renderSideEntry = (index: number) => {
+		const button = sideButtons[index];
+		if (!button) return null;
+		const { id, hasHistory } = button;
+		return <div className="mt-1 flex justify-end">
+			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={id}
+				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
+				title={hasHistory ? "Open side conversation" : "Ask a side question"}
+				className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
+				onClick={(event) => onOpenSide(id, event.currentTarget)}>
+				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
+			</Button>
+		</div>;
+	};
+	return (
+		m.role === "user" && isSubagentSteer(m) ? (
+			// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
+			// artifact card sits in the transcript column directly, full width
+			// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
+			// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
+			// can still hold empty ids — the index keeps keys unique for them.
+			<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
+		) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
+		// The probe→teach handoff wake (custom-message scheme): the
+		// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
+		// replaced the "Preparing your plan…" system line; the marker
+		// renders in the right spot by record construction, so the old
+		// fold-based divider — which floated to the transcript top once
+		// Wave D grouping merged the whole probe into one giant
+		// assistant group — is gone). Never a user bubble: the wake is
+		// scaffolding; the model-facing instruction lives in the adapter.
+		<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
+									) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
+		// Marker cards (custom messages, 2026-10-04): user-side
+		// scaffolding — the graph-context pick, the practice
+		// thinking trace — render as cards in the transcript
+		// column directly, NO chat bubble (the subagent-steer
+		// precedent). The user branch below renders text only;
+		// without this hoist a data-only message read as an
+		// EMPTY bubble (owner report, 2026-10-04).
+		<Fragment key={m.id || `m-${mi}`}>
+			{m.parts.map((part, pi) => {
+				switch (part.type) {
+					case "data-graph-context":
+						return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
+					case "data-compaction":
+						return <CompactionMomentDivider key={pi} data={part.data as CompactionDividerData} />;
+					case "data-compaction-cut":
+						return <CompactionCutDivider key={pi} data={part.data as CompactionDividerData} />;
+					case "data-plugin-problem-submission": {
+						const snapshot = problemSnapshots[pi] ?? null;
+						return <PluginProblemSubmitted key={pi} data={part.data} snapshot={snapshot} chatId={chatId} />;
+					}
+					case "data-practice-thinking":
+						return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
+					case "data-practice-next":
+						// The learner's move-on signal (owner round 16): a compact
+						// centered mono-caps line — chrome, the dismissal register.
+						return (
+							<div
+								key={pi}
+								data-testid="practice-next-line"
+								className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+							>
+								<ArrowRightIcon className="size-3" />
+								Next problem
+							</div>
+						);
+					default:
+						return null;
+				}
+			})}
+		</Fragment>
+									) : (
+			<Fragment key={m.id || `m-${mi}`}>
+			{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
+			death): teaching begins where the FIRST nodeId-tagged quiz is
+			posed — the fold (phaseTimeline, the same derivation the phase chip
+			reads) flips to teach exactly AT this assistant group. STEP-LEVEL
+			since owner round 8 (2026-10-05 — the stacked-dividers bug): the
+			plan presentation often lives in the SAME message, an earlier
+			provider step than the quiz call, and the old message-level seam
+			drew this divider before the plan too (Planning and Teaching
+			stacked back-to-back, nothing between). teachStepIndex finds the
+			step boundary governing the flip call: -1 = the message's first
+			step → prepend before the whole block (this branch); a later
+			index → the divider renders AT that part boundary in the loop
+			below (replacing the plain step hairline — a labeled phase rule
+			supersedes it). The boundary check (this index flips, the
+			previous didn't) still guarantees exactly ONE divider per session.
+			PREPENDED, never a replacement branch: the teach group is a real
+			message with content — a replacement ternary swallowed the entire
+			first lesson block (the Lacan session, 2026-09-27). */}
+			{teachingStep === -1 ? (
+				<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
+			) : null}
+			{m.role === "user" ? (
+				/* THE DOCUMENT ROW (owner round, 2026-10-05): no right-aligned
+				    bubble — the transcript reads as a document. User text is a
+				    full-width quote block: muted "You" label, muted rail,
+				    FULL-opacity text (learner words are content, not whisper).
+				    Distinguished from user thinking at a glance: thinking is
+				    collapsed + 50% italic; this is upright and present.
+				    User text renders plain — the model's LaTeX pipeline is not
+				    applied to learner-authored text ($ stays $, no surprises).
+				    Rendered WITHOUT the Message wrapper — that is the bubble. */
+					<div
+				data-testid="user-message"
+				data-older-transcript-row={older ? "" : undefined}
+				/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
+				    no chat side — the user message is a full-width card-color
+				    BAND, the IDENTICAL geometry as the thinking rows: 5px band
+				    padding, the left gap matches it, the rail fills the 3ch
+				    inset (the band is the authorship mark against the agent's
+				    transparent prose). The "You" label stays — one register
+				    with the thinking labels. */
+				className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
+			>
+						{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
+						    sits INSIDE the rail, same mono-xs register and same 1ch
+						    rail as the thinking rows — one quote geometry. */}
+						<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+						<div className="lh-prose whitespace-pre-wrap text-foreground">
+							<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
+						</div>
+						<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
+					</div>
+			) : (
+			<Message from="assistant" className="max-w-full" data-older-transcript-row={older ? "" : undefined}>
+			<MessageContent className="w-full">
+					{m.parts.map((part, pi) => {
+						if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
+						if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === dockQuestionId} />;
+						const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
+						// The step boundary where teaching begins (round 8): when
+						// the teach flip happens in a LATER step, its PhaseDivider
+						// replaces this boundary's plain hairline.
+						const teachBoundary =
+							teachingStep === pi;
+						// A tool call that errored BACK TO THE AGENT (validation
+						// failure, malformed args) is invisible work — the agent
+						// reads the error and retries. Owner ruling 2026-09-26:
+						// surface the retry loop as one quiet line, any tool,
+						// instead of silence (question tools used to render null,
+						// so a flailing quiz loop read as a stall). Aborts are
+						// terminal — nothing retries — so they stay silent.
+						if (
+							part.state === "output-error" &&
+							part.type.startsWith("tool-") &&
+							part.errorText !== "Operation aborted"
+						) {
+							return (
+								<SystemLine key={`retry-${pi}`} testId="tool-retry">
+									Retrying…
+								</SystemLine>
+							);
+						}
+						switch (part.type) {
+							case "text": {
+								const sourceId = textPartMessageId(part.id);
+								const anchor = anchors[pi];
+								return (
+									<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+										<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+									</div>
+								);
+							}
+							case "reasoning":
+								return (
+									<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
+										<ReasoningTrigger />
+										<ReasoningContent>{part.text ?? ""}</ReasoningContent>
+									</Reasoning>
+								);
+							case "step-start":
+								return <Fragment key={`step-${pi}`}>
+									{renderSideEntry(pi)}
+									{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
+								</Fragment>;
+							case "data-plan-block":
+								// The plan in the chat (wave 4): a frozen snapshot
+								// block — rendered as carried, never re-derived.
+								return (
+									<PlanBlock
+										key={pi}
+										data={part.data as PlanBlockData}
+										onOpen={onOpenPlan}
+									/>
+								);
+							case "tool-quiz":
+							case "tool-probe":
+							case "tool-ask_user_question":
+							case "tool-explain":
+							case "tool-recall": {
+								const malformed = malformedQuestions[pi];
+								if (malformed) return <MalformedQuestion key={pi} disabled={retryBlocked || compacting}
+									reason={retryBlocked ? "Answer or discard the remaining question first." : undefined}
+									onRetry={() => onRetryQuestion(malformed)} />;
+								// Pending/streaming questions live in the dock, not the
+								// transcript; answered ones render as graded records.
+								if (part.state === "output-available") {
+									return (
+										<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
+									);
+								}
+								return null;
+							}
+							default: {
+								// Built-in presentation stays authoritative; plugin renderers
+								// extend only the generic native-tool fallback slot.
+								if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
+								return null;
+							}
+						}
+					})}
+				</MessageContent>
+				{m.role === "assistant" && renderSideEntry(m.parts.length)}
+			</Message>
+			)}
+		</Fragment>
+		)
+	);
+}, sameTranscriptRow);
+
 function SystemLine({ children, testId }: { children: React.ReactNode; testId?: string }) {
 	return (
 		<div
@@ -363,6 +615,33 @@ export function Chat({
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
+	const [windowStart, setWindowStart] = useState(() => Math.max(0, messages.length - TRANSCRIPT_PAGE_SIZE));
+	const visibleFrom = Math.min(windowStart, Math.max(0, messages.length - TRANSCRIPT_PAGE_SIZE));
+	const prependScroll = useRef<{ element: HTMLElement; top: number; height: number; overflowAnchor: string } | null>(null);
+	const loadEarlierMessages = () => {
+		const context = scrollContextRef.current;
+		const element = context?.scrollRef.current;
+		if (element && !prependScroll.current) {
+			context.stopScroll();
+			prependScroll.current = { element, top: element.scrollTop, height: element.scrollHeight, overflowAnchor: element.style.overflowAnchor };
+			element.style.overflowAnchor = "none";
+		}
+		setWindowStart(Math.max(0, visibleFrom - TRANSCRIPT_PAGE_SIZE));
+	};
+	useIsoLayoutEffect(() => {
+		const before = prependScroll.current;
+		if (!before) return;
+		prependScroll.current = null;
+		before.element.scrollTop = before.top + before.element.scrollHeight - before.height;
+		before.element.style.overflowAnchor = before.overflowAnchor;
+	}, [visibleFrom]);
+	const revealHistory = useCallback(() => setWindowStart(0), []);
+	const revealMessage = useCallback((id: string) => {
+		const partId = sourceTextParts.get(id);
+		if (partId === undefined) return;
+		const index = messages.findIndex((message) => message.parts.some((part) => part.type === "text" && part.id === partId));
+		if (index >= 0) setWindowStart((start) => Math.min(start, index));
+	}, [messages, sourceTextParts]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 
@@ -1048,19 +1327,18 @@ export function Chat({
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId) };
 	};
-	const renderSideEntry = (sourceMessageId?: string) => {
-		if (!sourceMessageId) return null;
-		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <div className="mt-1 flex justify-end">
-			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
-				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
-				title={hasHistory ? "Open side conversation" : "Ask a side question"}
-				className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
-				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
-				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
-			</Button>
-		</div>;
-	};
+	const sideHistory = useMemo(() => new Set(sideThread.threads
+		.filter((thread) => thread.messages.length > 0).map((thread) => thread.anchor.messageId)), [sideThread.threads]);
+	const transcriptActions = useRef({ openSideThread, send });
+	transcriptActions.current = { openSideThread, send };
+	const openTranscriptSide = useCallback((sourceMessageId: string, element: HTMLElement) => {
+		transcriptActions.current.openSideThread({ sourceMessageId, anchor: { kind: "element", element } });
+	}, []);
+	const retryTranscriptQuestion = useCallback((malformed: TranscriptQuestion) => {
+		draftRef.current = null;
+		void transcriptActions.current.send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
+	}, []);
+	const openTranscriptPlan = useCallback(() => setPlanOpen(true), []);
 	const sideThreadOpenRef = useRef(false);
 	sideThreadOpenRef.current = sideThread.state !== null;
 	const closeSideThreadRef = useRef(closeSideThread);
@@ -1778,13 +2056,19 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} onSearch={revealHistory} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
-					<SessionMessageNavigation />
+					<SessionMessageNavigation onUnrenderedMessage={revealMessage} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
+							{visibleFrom > 0 && (
+								<Button type="button" variant="outline" size="sm" className="self-center" data-testid="load-earlier-messages" data-session-find-exclude=""
+									onClick={loadEarlierMessages}>
+									Tải các tin nhắn cũ hơn
+								</Button>
+							)}
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
@@ -1792,224 +2076,40 @@ export function Chat({
 								/>
 							)}
 
-							{messages.map((m, mi) =>
-								m.role === "user" && isSubagentSteer(m) ? (
-									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
-									// artifact card sits in the transcript column directly, full width
-									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
-									// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
-									// can still hold empty ids — the index keeps keys unique for them.
-									<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
-								) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
-								// The probe→teach handoff wake (custom-message scheme): the
-								// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
-								// replaced the "Preparing your plan…" system line; the marker
-								// renders in the right spot by record construction, so the old
-								// fold-based divider — which floated to the transcript top once
-								// Wave D grouping merged the whole probe into one giant
-								// assistant group — is gone). Never a user bubble: the wake is
-								// scaffolding; the model-facing instruction lives in the adapter.
-								<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
-							) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
-								// Marker cards (custom messages, 2026-10-04): user-side
-								// scaffolding — the graph-context pick, the practice
-								// thinking trace — render as cards in the transcript
-								// column directly, NO chat bubble (the subagent-steer
-								// precedent). The user branch below renders text only;
-								// without this hoist a data-only message read as an
-								// EMPTY bubble (owner report, 2026-10-04).
-								<Fragment key={m.id || `m-${mi}`}>
-									{m.parts.map((part, pi) => {
-										switch (part.type) {
-											case "data-graph-context":
-												return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
-											case "data-compaction":
-												return <CompactionMomentDivider key={pi} data={part.data as CompactionDividerData} />;
-											case "data-compaction-cut":
-												return <CompactionCutDivider key={pi} data={part.data as CompactionDividerData} />;
-											case "data-plugin-problem-submission": {
-												const submitted = readPluginProblemSubmission(part.data);
-												return <PluginProblemSubmitted key={pi} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
-											}
-											case "data-practice-thinking":
-												return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
-											case "data-practice-next":
-												// The learner's move-on signal (owner round 16): a compact
-												// centered mono-caps line — chrome, the dismissal register.
-												return (
-													<div
-														key={pi}
-														data-testid="practice-next-line"
-														className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
-													>
-														<ArrowRightIcon className="size-3" />
-														Next problem
-													</div>
-												);
-											default:
-												return null;
-										}
-									})}
-								</Fragment>
-							) : (
-									<Fragment key={m.id || `m-${mi}`}>
-									{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
-									death): teaching begins where the FIRST nodeId-tagged quiz is
-									posed — the fold (phaseTimeline, the same derivation the phase chip
-									reads) flips to teach exactly AT this assistant group. STEP-LEVEL
-									since owner round 8 (2026-10-05 — the stacked-dividers bug): the
-									plan presentation often lives in the SAME message, an earlier
-									provider step than the quiz call, and the old message-level seam
-									drew this divider before the plan too (Planning and Teaching
-									stacked back-to-back, nothing between). teachStepIndex finds the
-									step boundary governing the flip call: -1 = the message's first
-									step → prepend before the whole block (this branch); a later
-									index → the divider renders AT that part boundary in the loop
-									below (replacing the plain step hairline — a labeled phase rule
-									supersedes it). The boundary check (this index flips, the
-									previous didn't) still guarantees exactly ONE divider per session.
-									PREPENDED, never a replacement branch: the teach group is a real
-									message with content — a replacement ternary swallowed the entire
-									first lesson block (the Lacan session, 2026-09-27). */}
-									{m.role === "assistant" &&
-									mi > 0 &&
-									phases[mi] === "teach" &&
-									phases[mi - 1] !== "teach" &&
-									teachStepIndex(m.parts) === -1 ? (
-										<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
-									) : null}
-									{m.role === "user" ? (
-										/* THE DOCUMENT ROW (owner round, 2026-10-05): no right-aligned
-										    bubble — the transcript reads as a document. User text is a
-										    full-width quote block: muted "You" label, muted rail,
-										    FULL-opacity text (learner words are content, not whisper).
-										    Distinguished from user thinking at a glance: thinking is
-										    collapsed + 50% italic; this is upright and present.
-										    User text renders plain — the model's LaTeX pipeline is not
-										    applied to learner-authored text ($ stays $, no surprises).
-										    Rendered WITHOUT the Message wrapper — that is the bubble. */
-											<div
-										data-testid="user-message"
-										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
-										/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
-										    no chat side — the user message is a full-width card-color
-										    BAND, the IDENTICAL geometry as the thinking rows: 5px band
-										    padding, the left gap matches it, the rail fills the 3ch
-										    inset (the band is the authorship mark against the agent's
-										    transparent prose). The "You" label stays — one register
-										    with the thinking labels. */
-										className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
-									>
-												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
-												    sits INSIDE the rail, same mono-xs register and same 1ch
-												    rail as the thinking rows — one quote geometry. */}
-												<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
-												<div className="lh-prose whitespace-pre-wrap text-foreground">
-													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
-												</div>
-												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
-											</div>
-									) : (
-									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
-									<MessageContent className="w-full">
-											{m.parts.map((part, pi) => {
-												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
-												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId} />;
-												const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
-												// The step boundary where teaching begins (round 8): when
-												// the teach flip happens in a LATER step, its PhaseDivider
-												// replaces this boundary's plain hairline.
-												const teachBoundary =
-													m.role === "assistant" &&
-													mi > 0 &&
-													phases[mi] === "teach" &&
-													phases[mi - 1] !== "teach" &&
-													teachStepIndex(m.parts) === pi;
-												// A tool call that errored BACK TO THE AGENT (validation
-												// failure, malformed args) is invisible work — the agent
-												// reads the error and retries. Owner ruling 2026-09-26:
-												// surface the retry loop as one quiet line, any tool,
-												// instead of silence (question tools used to render null,
-												// so a flailing quiz loop read as a stall). Aborts are
-												// terminal — nothing retries — so they stay silent.
-												if (
-													part.state === "output-error" &&
-													part.type.startsWith("tool-") &&
-													part.errorText !== "Operation aborted"
-												) {
-													return (
-														<SystemLine key={`retry-${pi}`} testId="tool-retry">
-															Retrying…
-														</SystemLine>
-													);
-												}
-												switch (part.type) {
-													case "text": {
-														const sourceId = textPartMessageId(part.id);
-														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
-														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-															</div>
-														);
-													}
-													case "reasoning":
-														return (
-															<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
-																<ReasoningTrigger />
-																<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-															</Reasoning>
-														);
-													case "step-start":
-														return <Fragment key={`step-${pi}`}>
-															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
-															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
-														</Fragment>;
-													case "data-plan-block":
-														// The plan in the chat (wave 4): a frozen snapshot
-														// block — rendered as carried, never re-derived.
-														return (
-															<PlanBlock
-																key={pi}
-																data={part.data as PlanBlockData}
-																onOpen={() => setPlanOpen(true)}
-															/>
-														);
-													case "tool-quiz":
-													case "tool-probe":
-													case "tool-ask_user_question":
-													case "tool-explain":
-													case "tool-recall": {
-														const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
-														if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
-															reason={pending ? "Answer or discard the remaining question first." : undefined}
-															onRetry={() => {
-																draftRef.current = null;
-																void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
-															}} />;
-														// Pending/streaming questions live in the dock, not the
-														// transcript; answered ones render as graded records.
-														if (part.state === "output-available") {
-															return (
-																<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
-															);
-														}
-														return null;
-													}
-													default: {
-														// Built-in presentation stays authoritative; plugin renderers
-														// extend only the generic native-tool fallback slot.
-														if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
-														return null;
-													}
-												}
-											})}
-										</MessageContent>
-										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
-									</Message>
-									)}
-								</Fragment>
-							))}
+							{messages.slice(visibleFrom).map((m, index) => {
+								const mi = visibleFrom + index;
+								const anchors: Record<number, string> = {};
+								const problemSnapshots: Record<number, ReturnType<typeof pluginProblemById>> = {};
+								const rowMalformed: Record<number, ReturnType<typeof malformedQuestionsOf>[number]> = {};
+								const sideButtons: Record<number, { id: string; hasHistory: boolean }> = {};
+								const activePart = m.parts.some((part) => part.id === activeMarkdownPartId) ? activeMarkdownPartId : undefined;
+								const dockQuestionId = m.parts.some((part) => part.pluginQuestion?.status === "posed" &&
+									part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId) ? pendingPlugin?.questionId : undefined;
+								for (const [step, id] of sideEntries.get(m.id) ?? []) {
+									sideButtons[step] = { id, hasHistory: sideHistory.has(id) };
+								}
+								for (const [pi, part] of m.parts.entries()) {
+									if (part.type === "text") {
+										const sourceId = textPartMessageId(part.id);
+										if (sourceId && sourceTextParts.get(sourceId) === part.id) anchors[pi] = messageAnchorId(sourceId);
+									} else if (part.type === "data-plugin-problem-submission") {
+										const submitted = readPluginProblemSubmission(part.data);
+										if (submitted) problemSnapshots[pi] = pluginProblemById(nativeMessages, submitted.problemId);
+									} else if (!busy && part.type.startsWith("tool-") && malformedQuestions.length > 0) {
+										const call = malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
+										if (call) rowMalformed[pi] = call;
+									}
+								}
+								const canRetry = Object.keys(rowMalformed).length > 0;
+								const teachingStep = m.role === "assistant" && mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach"
+									? teachStepIndex(m.parts) : null;
+								return <TranscriptMessage key={m.id || `m-${mi}`} message={m} mi={mi} chatId={chatId}
+									older={mi < newestTurnFrom} teachingStep={teachingStep} activeMarkdownPartId={activePart} dockQuestionId={dockQuestionId}
+									anchors={anchors} problemSnapshots={problemSnapshots} malformedQuestions={rowMalformed}
+									retryBlocked={canRetry && !!pending} compacting={canRetry && compacting}
+									sideButtons={sideButtons} onOpenSide={openTranscriptSide} onRetryQuestion={retryTranscriptQuestion} onOpenPlan={openTranscriptPlan}
+								/>;
+							})}
 
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the

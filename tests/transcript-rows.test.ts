@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isSubagentSteer, newestLearnerTurnFrom } from "../components/transcript-rows.ts";
+import { isSubagentSteer, newestLearnerTurnFrom, sameTranscriptRow } from "../components/transcript-rows.ts";
 import { newGraphContextMessage, newUserMessage, type LhMarkerMessage } from "../src/core/native-messages.ts";
 import { projectView, type LhViewMessage } from "../src/core/view.ts";
 
@@ -36,4 +36,21 @@ test("learner text and image-only rows start turns; projected data-only rows do 
 	assert.equal(newestLearnerTurnFrom(rows.slice(0, 1)), 0);
 	assert.equal(newestLearnerTurnFrom(rows), 1);
 	assert.equal(newestLearnerTurnFrom([answer, ...projectView([context])]), -1);
+});
+
+test("row memoization reuses equivalent projections and detects changed Markdown, tools, or live state", () => {
+	const row = {
+		message: { ...answer, parts: [...answer.parts, { type: "tool-read", state: "input-available" }] },
+		activeMarkdownPartId: undefined as string | undefined,
+	};
+	const next = structuredClone(row);
+	assert.equal(sameTranscriptRow(row, next), true);
+	next.activeMarkdownPartId = "part-1";
+	assert.equal(sameTranscriptRow(row, next), false);
+	next.activeMarkdownPartId = undefined;
+	next.message.parts[1]!.state = "output-available";
+	assert.equal(sameTranscriptRow(row, next), false);
+	next.message.parts[1]!.state = "input-available";
+	next.message.parts[0]!.text = "A revised explanation.";
+	assert.equal(sameTranscriptRow(row, next), false);
 });

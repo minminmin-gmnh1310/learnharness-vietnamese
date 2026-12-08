@@ -56,9 +56,10 @@ export function sessionFindHasForegroundLayer(doc: Document, scope?: HTMLElement
 /** Mounted for the lifetime of ONE Chat (which is keyed by chatId). Closing
  * keeps the query/reading position; changing sessions resets all local state.
  * The bar lives outside scopeRef, so it never finds its own query or count. */
-export function SessionFind({ scopeRef, scrollContextRef }: {
+export function SessionFind({ scopeRef, scrollContextRef, onSearch }: {
 	scopeRef: RefObject<HTMLDivElement | null>;
 	scrollContextRef: RefObject<SessionScrollContext | null>;
+	onSearch?: () => void;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const [open, setOpen] = useState(false);
@@ -183,7 +184,11 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 				aria-label="Find in session"
 				placeholder="Find in session…"
 				value={query}
-				onChange={(event) => setQuery(event.target.value)}
+			onChange={(event) => {
+				const value = event.target.value;
+				if (value) onSearch?.();
+				setQuery(value);
+			}}
 				spellCheck={false}
 				className="lh-input min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
 			/>

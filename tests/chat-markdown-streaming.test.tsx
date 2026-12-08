@@ -6,11 +6,14 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
 import { readSourceText, sourceElements } from "../components/selection-text.ts";
 import type { LhMessage } from "../src/core/index.ts";
+import { messageAnchorId, newUserMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 test("the real transcript repairs only the arriving Markdown part, and finishes it before the turn settles", async () => {
+	const oldest: LhMessage = { ...fauxAssistantMessage("Oldest transcript explanation"), id: "oldest" };
 	const previous: LhMessage = { ...fauxAssistantMessage("before **literal"), id: "previous" };
-	const messages = [previous];
+	const earlier = Array.from({ length: 41 }, (_, index) => newUserMessage(`Earlier reply ${index}`));
+	const messages = [oldest, ...earlier, previous];
 	let writer!: ReadableStreamDefaultController<Uint8Array>;
 	const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
 	const frame = (type: string, message: LhMessage) => act(async () => {
@@ -46,6 +49,28 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 		});
 		const { document } = fixture;
 		const source = () => sourceElements(document, "active");
+		const olderButton = () => document.querySelector<HTMLElement>('[data-testid="load-earlier-messages"]');
+		const visibleUsers = () => document.querySelectorAll('[data-testid="user-message"]').length;
+		const previousPassage = sourceElements(document, "previous")[0];
+		assert.equal(visibleUsers(), 19, "the initial transcript shows only the most recent 20 rows");
+		assert.equal(document.getElementById(messageAnchorId("oldest")), null);
+		const transcript = document.querySelector("[data-session-find-root]")!;
+		const viewport = transcript.parentElement!.parentElement!;
+		Object.defineProperty(viewport, "scrollHeight", { get: () => visibleUsers() * 10, configurable: true });
+		viewport.scrollTop = 37;
+		await fixture.click(olderButton()!);
+		assert.equal(visibleUsers(), 39);
+		assert.equal(viewport.scrollTop, 237, "prepending retains the reader's position");
+		assert.ok(sourceElements(document, "previous")[0] === previousPassage, "already-visible markup remains mounted");
+
+		Object.defineProperty(viewport, "scrollTo", { value: () => {}, configurable: true });
+		await act(async () => {
+			window.location.hash = messageAnchorId("oldest");
+			window.dispatchEvent(new window.Event("hashchange"));
+		});
+		await act(async () => { await new Promise(resolve => setTimeout(resolve, 90)); });
+		assert.ok(document.getElementById(messageAnchorId("oldest"))?.classList.contains("lh-source-highlight"));
+		assert.equal(olderButton(), null);
 		const partial = { ...fauxAssistantMessage("a **bold"), id: "active" };
 		assert.equal(readSourceText(sourceElements(document, "previous")).text, "before **literal");
 		await frame("message_start", partial);

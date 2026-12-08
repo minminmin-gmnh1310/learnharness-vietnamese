@@ -31,7 +31,7 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
  * frame-chained rAF proved cancellable mid-flight in dev (the owner's
  * every-link-lands-at-bottom report, 2026-10-13) — a synchronous tick that
  * retries until both elements exist has no cancellation window. */
-export function SessionMessageNavigation() {
+export function SessionMessageNavigation({ onUnrenderedMessage }: { onUnrenderedMessage?: (messageId: string) => void } = {}) {
 	const context = useStickToBottomContext();
 	// ABSORB IDENTITY CHURN (the 2026-10-13 heisenbug): use-stick-to-bottom
 	// re-creates stopScroll (and thus this context) while its initial scroll
@@ -42,6 +42,8 @@ export function SessionMessageNavigation() {
 	// logging shifting the timing).
 	const contextRef = useRef(context);
 	contextRef.current = context;
+	const revealRef = useRef(onUnrenderedMessage);
+	revealRef.current = onUnrenderedMessage;
 	const lastJump = useRef<{ hash: string; target: HTMLElement } | null>(null);
 	const flash = useRef<{ target: HTMLElement; timer: number } | null>(null);
 	const clearFlash = useCallback(() => {
@@ -59,6 +61,7 @@ export function SessionMessageNavigation() {
 		const messageId = messageIdFromHash(hash);
 		const main = scrollRef.current;
 		const target = messageId ? document.getElementById(messageAnchorId(messageId)) : null;
+		if (!target && messageId && main) revealRef.current?.(messageId);
 		if (!main || !target || !main.contains(target)) return false;
 		if (lastJump.current?.hash === hash && lastJump.current.target === target) return true;
 		stopScroll();
@@ -75,35 +78,32 @@ export function SessionMessageNavigation() {
 	// anchor both exist, then stop. The ~4s watchdog covers a never-arriving
 	// anchor (a deleted message) — the session simply opens where it opens.
 	useEffect(() => {
-		if (!window.location.hash) return;
-		let ticks = 0;
-		const id = window.setInterval(() => {
-			// Keep watching PAST the first success: hydration / record adoption
-			// can REPLACE the node that was just jumped to (observed on cold
-			// dev loads, 2026-10-13) — jump() re-targets the fresh node and
-			// re-flashes it, while steady-state ticks are no-ops via the
-			// lastJump guard. ~20s watchdog covers a cold compile (observed
-			// 6.8s SSR flush) or slow first load; a deleted-message anchor
-			// gives up and the session opens as-is.
-			if (++ticks > 300) window.clearInterval(id);
-			else jump();
-		}, 64);
-		return () => window.clearInterval(id);
-	}, [jump]);
-
-	useEffect(() => {
+		let id: number | undefined;
+		const watch = () => {
+			window.clearInterval(id);
+			if (!window.location.hash) return;
+			let ticks = 0;
+			// Keep watching after the first jump, since hydration can replace the target.
+			id = window.setInterval(() => {
+				if (++ticks > 300) window.clearInterval(id);
+				else jump();
+			}, 64);
+		};
 		const onHash = () => {
 			lastJump.current = null;
 			clearFlash();
 			jump();
+			watch();
 		};
+		watch();
 		window.addEventListener("hashchange", onHash);
 		window.addEventListener("popstate", onHash);
-		// Cleanup removes LISTENERS ONLY: never clearFlash/lastJump here — a
-	// dep-churned re-run must not strip a live flash (see the note above).
 		return () => {
+			window.clearInterval(id);
 			window.removeEventListener("hashchange", onHash);
 			window.removeEventListener("popstate", onHash);
+			clearFlash();
+			lastJump.current = null;
 		};
 	}, [jump, clearFlash]);
 	return null;
