@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import { resolveStudyMode, type ChatSettings, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -10,6 +10,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { ModelPickerPill } from "@/components/model-picker-pill";
+import { StudyModeSelect } from "@/components/study-mode-control";
 import { Hint } from "@/components/ui/hint";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
@@ -48,6 +49,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [savingSession, setSavingSession] = useState(false);
+	const savingSessionRef = useRef(false);
+	const sessionVersion = useRef(0);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
 
@@ -60,9 +64,12 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// reads the models section alone.
 	const readRecord = useCallback(() => {
 		if (chatId) {
+			const version = sessionVersion.current;
 			fetch(`/api/chats/${chatId}`)
 				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings }>; })
-				.then((body) => setSession({ settings: body.settings }))
+				.then((body) => {
+					if (!savingSessionRef.current && version === sessionVersion.current) setSession({ settings: body.settings });
+				})
 				.catch(() => {
 					/* same read-only posture as a models-section failure */
 				});
@@ -179,6 +186,10 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// one session's record, not the slots — no other surface reads it.
 	const saveChat = useCallback(
 		async (next: ChatSettings) => {
+			if (savingSessionRef.current) return;
+			savingSessionRef.current = true;
+			sessionVersion.current++;
+			setSavingSession(true);
 			setError(null);
 			try {
 				const res = await fetch(`/api/chats/${chatId}/settings`, {
@@ -196,6 +207,10 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				setOpen(null);
 			} catch {
 				setError("Could not reach the server — try again.");
+			} finally {
+				savingSessionRef.current = false;
+				sessionVersion.current++;
+				setSavingSession(false);
 			}
 		},
 		[chatId],
@@ -208,13 +223,14 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const apply = useCallback(
 		(provider: string, id: string, level: ThinkingLevel | undefined) => {
 			if (chatId) {
-				void saveChat({ model: { provider, id }, thinkingLevel: level });
+				if (!session) return;
+				void saveChat({ ...session.settings, model: { provider, id }, thinkingLevel: level });
 			} else {
 				// composeSlotModel's empty-string convention: no level = unset.
 				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
 			}
 		},
-		[chatId, models, save, saveChat],
+		[chatId, models, save, saveChat, session],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
@@ -272,6 +288,14 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 
 	return (
 		<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
+			{chatId && session && (
+				<StudyModeSelect
+					value={resolveStudyMode(session.settings)}
+					disabled={savingSession}
+					onChange={(studyMode) => void saveChat({ ...session.settings, studyMode })}
+				/>
+			)}
+			{error && open === null && <span role="alert" className="text-xs text-error">{error}</span>}
 			<Hint
 				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
 				action="open-model-picker"

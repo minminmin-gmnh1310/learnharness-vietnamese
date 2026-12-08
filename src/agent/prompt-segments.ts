@@ -31,6 +31,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PATHS, PROMPTS_OVERRIDE_DIR } from "../../config.ts";
 import { FRAGMENT_RE, isValidSegmentPath, type PromptAgent, type PromptSegmentInfo } from "../core/prompt-segments.ts";
+import type { StudyMode } from "../core/settings.ts";
 
 const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
 
@@ -41,6 +42,33 @@ const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
  *  every agent. The question/confidence/file mechanics stay out
  *  (practice has no such tools). */
 const PRACTICE_SHARED_FRAGMENTS = ["10-voice.md", "15-accuracy.md", "16-mental-model.md", "35-side-conversations.md", "40-formatting.md"];
+
+const STUDY_GUIDANCE: Record<Exclude<StudyMode, "balanced">, Record<PromptAgent, string>> = {
+	fast: {
+		prober: `When the learner has already stated a usable goal or supplied files that make the goal clear, call probe_done immediately if no clarification is needed. Otherwise ask at most two targeted diagnostic questions total across the probe, one at a time. Then call probe_done with the actual evidence and flag any untested prerequisites for a quick check during teaching.`,
+		teacher: `During planning, make a compact, exam-focused plan covering high-yield concepts, formulas, when to use them, and common pitfalls. Skip background derivations unless they are needed to apply the material correctly. Present the plan with plan_init and wait for confirmation.
+
+During teaching, explain directly and concisely. Use a worked example and a quick checkpoint for the important decisions. Advance briskly when the learner demonstrates enough understanding. Reserve a longer exchange for a misconception that blocks progress.`,
+		practice: `Choose short exam-style drills that build speed and pattern recognition. Test formula selection and common traps with compact problem statements and focused feedback. Keep the usual problem, conclusion, and next-problem flow.`,
+	},
+	deep: {
+		prober: `Probe the prerequisites thoroughly. Ask the learner to explain mechanisms or reason through targeted cases, then follow up on the precise gap in their mental model. Report demonstrated understanding and unresolved prerequisites in probe_done once the evidence supports a starting point.`,
+		teacher: `During planning, build a comprehensive dependency plan for the goal. Include intuition, first-principles foundations, revealing edge cases, and nodes for transfer or real-world application. Present the plan with plan_init and wait for confirmation.
+
+During teaching, before advancing each conceptual step, require the learner to predict an outcome, derive a result, or explain the mechanism in their own words. Wait for their response and use the existing question tools. Diagnose and repair gaps before moving forward. Connect new ideas to earlier concepts and to real-world applications.`,
+		practice: `Pose transfer, synthesis, and why or what-if problems. Ask the learner to justify a mechanism, connect concepts in an unfamiliar situation, or explain the effect of changing an assumption. Judge conceptual mastery through their reasoning. Keep the usual problem, conclusion, and next-problem flow.`,
+	},
+};
+
+/** Runtime segment after the file-backed prompt and its local overrides. */
+export function studyModeSegment(agent: PromptAgent, mode: StudyMode): string {
+	if (mode === "balanced") return "";
+	return `# Study mode: ${mode}
+
+Apply this mode's pacing and depth when the general teaching method differs. Follow the existing phase, tool, and validation rules.
+
+${STUDY_GUIDANCE[mode][agent]}`;
+}
 
 /** Absolute path for an override file (unchecked — validate first). */
 function overrideFileFor(segmentPath: string): string {

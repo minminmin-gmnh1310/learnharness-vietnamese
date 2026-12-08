@@ -33,7 +33,7 @@ import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, C
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
-import { isGraphExtractionLanguage, isNotesExtractionConcurrency, normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
+import { isGraphExtractionLanguage, isNotesExtractionConcurrency, isStudyMode, normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -48,8 +48,13 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 	const raw = body as {
 		model?: { provider?: unknown; id?: unknown };
 		thinkingLevel?: unknown;
+		studyMode?: unknown;
 	};
 	const settings: ChatSettings = {};
+	if (raw.studyMode !== undefined) {
+		if (!isStudyMode(raw.studyMode)) return { ok: false, error: "studyMode must be fast, balanced, or deep" };
+		settings.studyMode = raw.studyMode;
+	}
 	if (raw.model !== undefined) {
 		if (
 			typeof raw.model !== "object" ||
@@ -85,11 +90,15 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean } */
+/** General settings include the study mode for new sessions. */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: GeneralSettings = {};
+	if (raw.studyMode !== undefined) {
+		if (!isStudyMode(raw.studyMode)) return { ok: false, error: "studyMode must be fast, balanced, or deep" };
+		settings.studyMode = raw.studyMode;
+	}
 	if (raw.autoUpdate !== undefined) {
 		if (typeof raw.autoUpdate !== "boolean") {
 			return { ok: false, error: "autoUpdate must be a boolean" };

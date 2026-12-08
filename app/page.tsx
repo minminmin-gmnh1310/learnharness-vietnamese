@@ -15,8 +15,8 @@ export default function HomePage() {
 	// GRAPH RENDERING (owner, 2026-10-06): off = the home's main view is
 	// the chains view. Resolved through the one core resolver (missing
 	// section / absent key → factory default on); re-read per navigation.
-	const rendering = resolveSettings(record ?? null).graph.rendering;
+	const { graph, general } = resolveSettings(record ?? null);
 	return (
-		<Home initialConfigured={slotsConfigured(record?.models)} rendering={rendering} />
+		<Home initialConfigured={slotsConfigured(record?.models)} rendering={graph.rendering} defaultStudyMode={general.studyMode} />
 	);
 }

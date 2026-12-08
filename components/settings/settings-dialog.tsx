@@ -39,15 +39,18 @@ import { useInteractionLayers, type CloseOutcome } from "@/components/interactio
 import {
 	CURRENT_SETTINGS_VERSION,
 	resolveExpandByDefault,
+	resolveStudyMode,
 	type AppearanceSettings,
 	type CompactionSettings,
 	type DisclosureKind,
 	type GraphSettings,
+	type GeneralSettings,
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
+import { StudyModeSelect } from "@/components/study-mode-control";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
@@ -90,6 +93,7 @@ interface SettingsWriteOrder {
 	record?: UserSettings;
 	fileAccessError?: string | null;
 	pendingWrites: number;
+	generalWrite?: Promise<boolean>;
 	promptDeletion?: Promise<void>;
 	listeners: Set<(record: UserSettings, fileAccessError: string | null) => void>;
 }
@@ -362,6 +366,16 @@ export function SettingsDialogBody({
 		[onAppearanceChange, writeOrder],
 	);
 
+	function updateGeneral(change: GeneralSettings) {
+		const authority = writeOrder.current;
+		const save = () => write("general", { ...authority.record?.general, ...change });
+		const result = authority.generalWrite ? authority.generalWrite.then(save) : save();
+		authority.generalWrite = result;
+		void result.finally(() => {
+			if (authority.generalWrite === result) authority.generalWrite = undefined;
+		});
+	}
+
 	async function deletePromptOverride(path: string, remove: () => Promise<boolean>) {
 		const authority = writeOrder.current;
 		// DELETE only acknowledges a key removal. Don't patch a mirror that
@@ -504,10 +518,18 @@ export function SettingsDialogBody({
 									title="General"
 									testid="section-general"
 								>
+									<label className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+										<span>Chế độ học mặc định</span>
+										<StudyModeSelect
+											label="Chế độ học mặc định"
+											value={resolveStudyMode(record.general)}
+											onChange={(studyMode) => updateGeneral({ studyMode })}
+										/>
+									</label>
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) =>
-											void write("general", { ...record.general, autoUpdate: on })
+											updateGeneral({ autoUpdate: on })
 										}
 									/>
 								</SettingsSection>

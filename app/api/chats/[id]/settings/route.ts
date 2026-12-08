@@ -6,10 +6,9 @@ import {
 	stores,
 	validateChatSettings,
 } from "@/src/server";
-import type { ChatSettings } from "@/src/core";
 
 /**
- * The per-chat model control (model-control wave): replace-whole settings —
+ * Per-chat model, thinking and study mode control: replace-whole settings —
  * the picker sends the complete desired object ({} clears all overrides).
  * PER-SESSION MODELS (owner, 2026-09-28): this route is THE in-session
  * writer — the composer's control binds the session's own record; the

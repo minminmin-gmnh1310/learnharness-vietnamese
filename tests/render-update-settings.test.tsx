@@ -238,7 +238,7 @@ describe("Settings integration", () => {
 		bridge();
 		// A synthetic future sibling exercises the caller's section-preserving
 		// contract without introducing a new product setting or changing its API.
-		const record = { version: 1, general: { autoUpdate: true, futureSibling: "keep" } };
+		const record = { version: 1, general: { autoUpdate: true, studyMode: "deep", futureSibling: "keep" } };
 		const puts: unknown[] = [];
 		globalThis.fetch = async (input, init) => {
 			assert.equal(String(input), init?.method === "PUT" ? "/api/settings/general" : "/api/settings");
@@ -249,8 +249,11 @@ describe("Settings integration", () => {
 			return Response.json({ settings: record });
 		};
 		const host = await mount(<SettingsDialogBody initialSection="general" onClose={() => {}} />);
+		const modes = host.querySelector<HTMLSelectElement>('select[aria-label="Chế độ học mặc định"]');
+		assert.equal(modes?.value, "deep");
+		assert.deepEqual(Array.from(modes?.options ?? [], (option) => option.textContent), ["Học nhanh", "Học cân bằng", "Học sâu"]);
 		await click(q(host, "toggle-auto-update"));
-		assert.deepEqual(puts, [{ autoUpdate: false, futureSibling: "keep" }]);
+		assert.deepEqual(puts, [{ autoUpdate: false, studyMode: "deep", futureSibling: "keep" }]);
 		assert.equal(q(host, "toggle-auto-update")!.getAttribute("aria-checked"), "false");
 	});
 

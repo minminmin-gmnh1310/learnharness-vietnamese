@@ -23,6 +23,8 @@ const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-birth-stamp-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
 const { POST } = await import("../app/api/chats/route.ts");
+const { PUT } = await import("../app/api/chats/[id]/settings/route.ts");
+const { resolveStudyMode } = await import("../src/core/settings-resolution.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 
@@ -30,11 +32,11 @@ after(() => {
 	fs.rmSync(TMP_DATA, { recursive: true, force: true });
 });
 
-function post(): Promise<Response> {
+function post(options: { studyMode?: unknown; kind?: "practice" } = {}): Promise<Response> {
 	return POST(new Request("http://test/api/chats", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ title: "teach me the chain rule" }),
+		body: JSON.stringify({ title: "teach me the chain rule", ...options }),
 	}));
 }
 
@@ -55,12 +57,13 @@ describe("POST /api/chats — the birth stamp", () => {
 		const record = chatStore.getChat(id);
 		assert.ok(record);
 		assert.deepEqual(record.settings, {
+			studyMode: "balanced",
 			model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
 			thinkingLevel: "low",
 		});
 	});
 
-	it("no strong slot configured (fresh BYOK boot) → NO stamp; the turn gate refuses downstream", async () => {
+	it("stamps the study mode even before a model is configured", async () => {
 		fs.rmSync(path.join(TMP_DATA, "settings.json"), { force: true });
 		assert.equal(readSettings(), null);
 		const res = await post();
@@ -68,7 +71,7 @@ describe("POST /api/chats — the birth stamp", () => {
 		const { id } = (await res.json()) as { id: string };
 		const record = chatStore.getChat(id);
 		assert.ok(record);
-		assert.equal(record.settings, undefined, "nothing stamped — nothing to lie about");
+		assert.deepEqual(record.settings, { studyMode: "balanced" });
 	});
 
 	it("an unset thinking level rides as-is — the session's level resolves (strong's, then the model's ladder)", async () => {
@@ -81,7 +84,7 @@ describe("POST /api/chats — the birth stamp", () => {
 		const record = chatStore.getChat(id);
 		assert.ok(record);
 		assert.equal(record.settings?.thinkingLevel, undefined);
-		assert.deepEqual(record.settings, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		assert.deepEqual(record.settings, { studyMode: "balanced", model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 	});
 
 	it("changing the strong slot afterward NEVER touches existing sessions — the stamp is a copy, not a live view", async () => {
@@ -104,5 +107,40 @@ describe("POST /api/chats — the birth stamp", () => {
 		assert.ok(firstRecord && secondRecord);
 		assert.equal(firstRecord.settings?.model?.id, "z-ai/glm-5.3-flash");
 		assert.equal(secondRecord.settings?.model?.id, "gpt-6-luna");
+	});
+});
+
+describe("study mode persistence", () => {
+	it("uses the user default at birth, stamps request overrides, and resolves legacy chats to balanced", async () => {
+		writeSettings({ version: 1, general: { studyMode: "deep" } });
+		assert.equal(readSettings()?.general?.studyMode, "deep");
+		const legacy = chatStore.createChat("Existing lesson");
+		assert.equal(resolveStudyMode(chatStore.getChat(legacy.id)?.settings), "balanced");
+		chatStore.saveSettings(legacy.id, { thinkingLevel: "low" });
+		assert.equal(resolveStudyMode(chatStore.getChat(legacy.id)?.settings), "balanced");
+		const { id } = await (await post()).json();
+		assert.equal(chatStore.getChat(id)?.settings?.studyMode, "deep");
+		const practice = await (await post({ studyMode: "fast", kind: "practice" })).json();
+		assert.equal(chatStore.getChat(practice.id)?.settings?.studyMode, "fast");
+		assert.equal(chatStore.getChat(practice.id)?.kind, "practice");
+		assert.equal((await post({ studyMode: "intensive" })).status, 400);
+		writeSettings({ version: 1, general: { studyMode: "balanced" } });
+		assert.equal(chatStore.getChat(id)?.settings?.studyMode, "deep");
+	});
+
+	it("validates and persists each mode on the session settings route", async () => {
+		const chat = chatStore.createChat("Existing lesson");
+		const put = (studyMode: unknown) => PUT(new Request(`http://test/api/chats/${chat.id}/settings`, {
+			method: "PUT",
+			body: JSON.stringify({ studyMode }),
+		}), { params: Promise.resolve({ id: chat.id }) });
+		for (const studyMode of ["fast", "balanced", "deep"]) {
+			const response = await put(studyMode);
+			assert.equal(response.status, 200);
+			assert.equal((await response.json()).settings.studyMode, studyMode);
+			assert.equal(chatStore.getChat(chat.id)?.settings?.studyMode, studyMode);
+		}
+		for (const invalid of ["intensive", null, 1]) assert.equal((await put(invalid)).status, 400);
+		assert.equal(chatStore.getChat(chat.id)?.settings?.studyMode, "deep");
 	});
 });

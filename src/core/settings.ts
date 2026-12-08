@@ -338,11 +338,20 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
 };
 
+export const STUDY_MODES = ["fast", "balanced", "deep"] as const;
+export type StudyMode = (typeof STUDY_MODES)[number];
+export const DEFAULT_STUDY_MODE: StudyMode = "balanced";
+
+export function isStudyMode(value: unknown): value is StudyMode {
+	return STUDY_MODES.some((mode) => mode === value);
+}
+
 /** General settings — app-level behavior. Version DISPLAY and plans login
  *  live outside the record (package.json / auth.json) by owner decision. */
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	studyMode?: StudyMode;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -609,7 +618,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, studyMode: DEFAULT_STUDY_MODE },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
@@ -663,6 +672,7 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	if (isStudyMode(raw.studyMode)) out.studyMode = raw.studyMode;
 	return out;
 }
 

@@ -49,6 +49,7 @@ const dismissRoute = await import("../app/api/chats/[id]/dismiss/route.ts");
 const steerRoute = await import("../app/api/chats/[id]/steer/route.ts");
 const streamRoute = await import("../app/api/chats/[id]/stream/route.ts");
 const recordRoute = await import("../app/api/chats/[id]/route.ts");
+const sessionSettingsRoute = await import("../app/api/chats/[id]/settings/route.ts");
 import { PATHS } from "../config.ts";
 
 // The key-presence turn gate (provider-key interlude, 2026-09-25): scripted
@@ -275,6 +276,32 @@ after(() => {
 });
 
 describe("teacher chat flow (scripted model)", () => {
+	it("reads a persisted study mode change before building the next turn", async () => {
+		const chat = createConfiguredChat("Study mode test");
+		createdChats.push(chat.id);
+		const received: string[] = [];
+		const { engine } = scriptedTeacher(() => [
+			() => fauxAssistantMessage([fauxText("First response.")]),
+			() => fauxAssistantMessage([fauxText("Second response.")]),
+		]);
+		const factory: NonNullable<Parameters<typeof handleChatRequest>[1]> = (opts) => {
+			assert.ok(opts.studyMode);
+			received.push(opts.studyMode);
+			return createTeacherAgent(undefined, { ...opts, engine });
+		};
+		await drainTurn(post(chat.id, { type: "text", text: "Review our notes" }), factory);
+		const response = await sessionSettingsRoute.PUT(
+			new Request(`http://test/api/chats/${chat.id}/settings`, {
+				method: "PUT",
+				body: JSON.stringify({ ...chatStore.getChat(chat.id)?.settings, studyMode: "deep" }),
+			}),
+			{ params: Promise.resolve({ id: chat.id }) },
+		);
+		assert.equal(response.status, 200);
+		await drainTurn(post(chat.id, { type: "text", text: "Explore the foundations" }), factory);
+		assert.deepEqual(received, ["balanced", "deep"]);
+	});
+
 	it("quiz tool call persists as a pending part; the answer continues the lesson", async () => {
 		const { engine, calls } = scriptedTeacher(defaultLesson);
 		const chat = createConfiguredChat("Test: solar system");

@@ -47,6 +47,34 @@ const { PUT: putPromptText, DELETE: deletePromptText } = await import("../app/ap
 const { GET: getPromptSegments } = await import("../app/api/settings/prompts/route.ts");
 const { readSettingsRecord } = await import("../src/server/index.ts");
 
+it("composes role-specific study guidance and keeps balanced prompts and local overrides", () => {
+	const expected = {
+		prober: [/at most two targeted diagnostic questions/, /explain mechanisms or reason through targeted cases/],
+		teacher: [/exam-focused plan.*[\s\S]*worked example/, /first-principles foundations[\s\S]*in their own words/],
+		practice: [/exam-style drills/, /transfer, synthesis, and why or what-if/],
+	} as const;
+	const segment = "teacher/05-method.md";
+	promptOverrides.writeOverride(segment, "Local teaching method.");
+	try {
+		for (const role of ["prober", "teacher", "practice"] as const) {
+			const switches = { [segment]: true };
+			const baseline = teacherAgent.composeInstructions(role, switches);
+			const balanced = teacherAgent.composeInstructions(role, switches, "balanced");
+			const fast = teacherAgent.composeInstructions(role, switches, "fast");
+			const deep = teacherAgent.composeInstructions(role, switches, "deep");
+			assert.equal(balanced, baseline);
+			assert.match(fast, expected[role][0]);
+			assert.match(deep, expected[role][1]);
+			assert.notEqual(fast, deep);
+			assert.ok(fast.startsWith(balanced));
+			assert.ok(deep.startsWith(balanced));
+			if (role === "teacher") assert.match(balanced, /Local teaching method\./);
+		}
+	} finally {
+		promptOverrides.deleteOverride(segment);
+	}
+});
+
 /** The REAL repo prompts dir this suite must never touch (read-only). */
 const REPO_PROMPTS = path.resolve(import.meta.dirname, "../data/prompts");
 

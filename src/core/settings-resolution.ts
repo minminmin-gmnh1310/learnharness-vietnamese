@@ -28,10 +28,12 @@ import type { ChatSettings } from "./contracts/chat.ts";
 import type { SearchEngineId } from "./search.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
+	DEFAULT_STUDY_MODE,
 	DISCLOSURE_KINDS,
 	FACTORY_SETTINGS,
 	MODEL_SLOTS,
 	ROLE_SLOT,
+	isStudyMode,
 	type AgentSettings,
 	type AppearanceSettings,
 	type BackgroundModelRole,
@@ -46,6 +48,7 @@ import {
 	type ModelSlot,
 	type ModelSlotName,
 	type RoleModelOverride,
+	type StudyMode,
 	type UserSettings,
 } from "./settings.ts";
 
@@ -130,6 +133,10 @@ export function resolveConversationSpec(
 	};
 }
 
+export function resolveStudyMode(settings?: Pick<ChatSettings, "studyMode">): StudyMode {
+	return isStudyMode(settings?.studyMode) ? settings.studyMode : DEFAULT_STUDY_MODE;
+}
+
 /** Side questions (#16): the chat's own conversation chain, under the
  *  optional agent.models.sideQuestion override (field by field). */
 export function resolveSideQuestionSpec(chat: ChatSettings | undefined, record: UserSettings | null): EffectiveModelSpec | null {
@@ -205,6 +212,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
+			studyMode: resolveStudyMode(record?.general),
 		},
 		dictation: { ...FACTORY_SETTINGS.dictation, ...record?.dictation },
 		agent: {

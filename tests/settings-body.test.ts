@@ -20,6 +20,12 @@ import {
 } from "../src/server/settings-body.ts";
 
 describe("parseGeneralSettingsBody", () => {
+	it("accepts the study default and rejects invalid values", () => {
+		assert.deepEqual(parseGeneralSettingsBody({ studyMode: "deep", autoUpdate: false }), {
+			ok: true, settings: { studyMode: "deep", autoUpdate: false },
+		});
+		for (const studyMode of [null, 1, "intensive"]) assert.equal(parseGeneralSettingsBody({ studyMode }).ok, false);
+	});
 	it("parses {} and {autoUpdate} replace-whole", () => {
 		const empty = parseGeneralSettingsBody({});
 		assert.ok(empty.ok);
