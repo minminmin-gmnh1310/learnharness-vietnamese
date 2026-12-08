@@ -37,6 +37,7 @@ import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { createFileCache } from "./file-cache.ts";
 import type {
 	GraphChain,
 	GraphNode,
@@ -51,19 +52,17 @@ import type { GraphStore } from "../core/ports.ts";
 
 // ─── JSONL primitives ────────────────────────────────────────────────────────
 
+const ledgerCache = createFileCache<unknown[]>();
+
 function appendLine<T>(file: string, record: T): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
+	ledgerCache.invalidate(file);
 	fs.appendFileSync(file, `${JSON.stringify(record)}\n`, "utf-8");
 }
 
 function readRawLines(file: string): unknown[] {
-	let raw: string;
-	try {
-		raw = fs.readFileSync(file, "utf-8");
-	} catch {
-		return []; // no ledger yet — nothing has ever been emitted
-	}
+	const raw = fs.readFileSync(file, "utf-8");
 	const out: unknown[] = [];
 	for (const line of raw.split("\n")) {
 		const trimmed = line.trim();
@@ -87,7 +86,9 @@ const isString = (v: unknown): v is string => typeof v === "string";
 /** Strict shape guards — anything not matching a W4 ledger shape is skipped. */
 function readValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
-	return readRawLines(file).filter(isValid);
+	// Callers may edit records before rewriting a ledger. Keep cached rows private.
+	const rows = ledgerCache.read(file, () => readRawLines(file).filter(isValid)) as T[] | undefined;
+	return rows ? structuredClone(rows) : [];
 }
 
 /** Provenance points are (chatId, messageId) pairs — message-granular. */
@@ -227,6 +228,7 @@ export const graphStore: GraphStore = {
 			// JSONL: one record per line, trailing newline — the reader
 			// must see exactly what appendLine would have written.
 			const body = records.map((record) => JSON.stringify(record)).join("\n") + (records.length > 0 ? "\n" : "");
+			ledgerCache.invalidate(file);
 			writeFileAtomicSync(file, body);
 			removeLeftoverTemps(file); // crash leftovers would still hold the purged records
 		}

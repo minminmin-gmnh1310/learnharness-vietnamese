@@ -18,7 +18,8 @@
  * The practice pick flow mirrors GraphView's contract verbatim (home
  * lifts the pick set; the chip opens the overlay in select mode).
  */
-import { useCallback, useEffect, useState } from "react";
+import { startTransition, useCallback, useEffect, useState } from "react";
+import { graphSnapshots } from "./graph-snapshots";
 import { ListTreeIcon } from "lucide-react";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { GraphCostControl } from "@/components/graph-view.tsx";
@@ -94,15 +95,14 @@ export function MinimalHome({
 	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
 	onChainSelectClose?: () => void;
 }) {
-	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
+	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(() => graphSnapshots.peek() ?? null);
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
 	const [chats, setChats] = useState<ChatSummary[]>([]);
 	const [chainsOpen, setChainsOpen] = useState(false);
 
-	const readState = useCallback(() => {
-		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
-			.then(setSnapshot)
+	const readState = useCallback((fresh = false) => {
+		graphSnapshots.read(fresh)
+			.then((snapshot) => startTransition(() => setSnapshot(snapshot)))
 			.catch(() => {});
 		fetch("/api/graph/costs")
 			.then((res) => res.json() as Promise<GraphCostSummary>)
@@ -115,8 +115,9 @@ export function MinimalHome({
 	}, []);
 	useEffect(() => {
 		readState();
-		window.addEventListener("lh:graph-revision", readState);
-		return () => window.removeEventListener("lh:graph-revision", readState);
+		const onRevision = () => readState(true);
+		window.addEventListener("lh:graph-revision", onRevision);
+		return () => window.removeEventListener("lh:graph-revision", onRevision);
 	}, [readState]);
 
 	// The practice chip opens the table in select mode (GraphView's law):

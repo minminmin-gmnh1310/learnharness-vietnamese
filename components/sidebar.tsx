@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, startTransition, useCallback, useContext, useDeferredValue, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
@@ -425,6 +425,7 @@ function SessionsSidebar() {
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
+	const deferredKindFilter = useDeferredValue(kindFilter);
 	useEffect(() => {
 		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
 		if (stored === "teach" || stored === "all" || stored === "practice") setKindFilter(stored);
@@ -435,6 +436,14 @@ function SessionsSidebar() {
 	}, []);
 	const pathname = usePathname();
 	const router = useRouter();
+	const [activePath, setActivePath] = useOptimistic(pathname);
+	const openSession = (id: string) => {
+		const path = `/chat/${id}`;
+		startTransition(() => {
+			setActivePath(path);
+			router.push(path);
+		});
+	};
 	const { open: openSettings } = useSettingsDialog();
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
@@ -474,9 +483,9 @@ function SessionsSidebar() {
 	}, [searching, query, openFolders, setFolderOpen]);
 	const tree = useMemo(() => {
 		if (!chats) return null;
-		const include = kindFilter === "all" ? undefined : (c: ChatListItem) => (c.kind ?? "teach") === kindFilter;
+		const include = deferredKindFilter === "all" ? undefined : (c: ChatListItem) => (c.kind ?? "teach") === deferredKindFilter;
 		return buildSessionTree(chats, organization, { query, include });
-	}, [chats, kindFilter, organization, query]);
+	}, [chats, deferredKindFilter, organization, query]);
 	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
 	// The keyboard walk follows the visible session rows in tree order.
 	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
@@ -774,11 +783,11 @@ function SessionsSidebar() {
 							chat={c}
 							depth={depth}
 							compact={compactSessionList}
-							active={pathname === `/chat/${c.id}`}
+							active={activePath === `/chat/${c.id}`}
 							kbdSelected={kbdId === c.id}
 							onOpen={() => {
 								setKbdIndex(null);
-								router.push(`/chat/${c.id}`);
+								openSession(c.id);
 							}}
 							onContextMenu={(e) => openContext(e, c)}
 						/>
@@ -945,7 +954,7 @@ function SessionsSidebar() {
 									const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
 									if (!target) return;
 									e.preventDefault();
-									router.push(`/chat/${target.id}`);
+								openSession(target.id);
 									setKbdIndex(null);
 									e.currentTarget.blur();
 								}

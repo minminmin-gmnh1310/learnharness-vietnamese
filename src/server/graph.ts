@@ -22,7 +22,7 @@ import { callCost } from "./pricing.ts";
 export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
-	return graphSnapshot(stores, names);
+	return graphSnapshot(stores, names, stores.chatStore.getChatTitle);
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost
@@ -35,9 +35,9 @@ export function graphCosts(): GraphCostSummary {
 	const chats = stores.chatStore
 		.listChats()
 		.flatMap((summary) => {
-			const record = stores.chatStore.getChat(summary.id);
-			return record?.extractions?.length
-				? [{ title: record.title ?? summary.id, extractions: record.extractions }]
+			const extractions = stores.chatStore.getChatExtractions(summary.id);
+			return extractions?.length
+				? [{ title: summary.title ?? summary.id, extractions }]
 				: [];
 		});
 	const sources = stores.graphStore

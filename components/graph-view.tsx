@@ -63,7 +63,8 @@
  * camera never moves.
  */
 
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { graphSnapshots } from "./graph-snapshots";
 import { createPortal } from "react-dom";
 import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
 import { useSourceDirectory } from "@/components/source-directory";
@@ -963,6 +964,8 @@ export function observeNodeCardPosition(card: HTMLDivElement, container: HTMLDiv
 	return () => observer?.disconnect();
 }
 
+const fallbackPositions = new WeakMap<GraphSnapshot["nodes"], Map<string, { x: number; y: number }>>();
+
 export function GraphView({
 	chainSelectOpen = false,
 	practiceSelection,
@@ -988,7 +991,9 @@ export function GraphView({
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const { resolvedMode, colors } = useAppearance();
-	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
+	const [sourceSnapshot, setSourceSnapshot] = useState<GraphSnapshot | null>(() => graphSnapshots.peek() ?? null);
+	// Optimistic renames patch the display's session labels without mutating the shared response.
+	const snapshot = useMemo(() => sourceSnapshot && { ...sourceSnapshot, sessions: { ...sourceSnapshot.sessions } }, [sourceSnapshot]);
 	const [selected, setSelected] = useState<Selection | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
@@ -1112,10 +1117,9 @@ export function GraphView({
 	}, [chainSelectOpen]);
 	useEffect(() => {
 		let cancelled = false;
-		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
+		graphSnapshots.read(refreshTick > 0)
 			.then((data) => {
-				if (!cancelled) setSnapshot(data);
+				if (!cancelled) startTransition(() => setSourceSnapshot(data));
 			})
 			.catch((err) => console.error("[graph] fetch failed:", err));
 		return () => {
@@ -1317,7 +1321,12 @@ export function GraphView({
 		// the SAME engine the server settle uses (d3-force via
 		// incrementalLayout, seeded deterministic) and freeze the result.
 		// Deterministic for a given node set across remounts.
-		posRef.current = incrementalLayout(snapshot.nodes, snapshot.edges, new Map());
+		let positions = fallbackPositions.get(snapshot.nodes);
+		if (!positions) {
+			positions = incrementalLayout(snapshot.nodes, snapshot.edges, new Map());
+			fallbackPositions.set(snapshot.nodes, positions);
+		}
+		posRef.current = positions;
 		return () => {
 			posRef.current = null;
 		};

@@ -54,7 +54,8 @@
  * Read-only toward the graph.
  */
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { sourceSnapshots } from "./graph-snapshots";
 import {
 	ChevronDownIcon,
 	ChevronUpIcon,
@@ -236,8 +237,8 @@ export function ChainTableBody({
 	// Unlabeled births (provenance gone / never named) form one honest
 	// muted group, sorted last under name-sort.
 	const groups = useMemo(() => {
-		// Session kinds must arrive before provenance-only source rows can render.
-		if (sourceInventoryPending) return [];
+		// A prior inventory is enough to display known kinds while it revalidates.
+		if (sourceInventoryPending && !directory) return [];
 		const map = new Map<string, ClusterGroup>();
 		for (const source of directory?.sources ?? []) {
 			if (searching && !matchesSource(source.id)) continue;
@@ -247,6 +248,9 @@ export function ChainTableBody({
 		for (const chain of visibleChains) {
 			const conclusion = byId.get(chain.conclusion);
 			const birth = conclusion?.provenance[0]?.chatId ?? null;
+			// An unclassified source could be a practice session. Wait for
+			// fresh metadata before adding a group outside the cached inventory.
+			if (sourceInventoryPending && (birth === null || !sourceRecords.has(birth))) continue;
 			const key = birth ?? "\0unlabeled";
 			let group = map.get(key);
 			if (!group) {
@@ -624,6 +628,7 @@ export function ChainTableBody({
 								type="button"
 								data-testid="chain-delete"
 								onClick={onDelete}
+								disabled={sourceInventoryPending}
 								aria-label="Delete selected sources and folders"
 								className="flex items-center gap-1.5 rounded-full border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
 							>
@@ -716,7 +721,7 @@ export function ChainTableOverlay({
 	const [expandedChains, setExpandedChains] = useState<ReadonlySet<string>>(() => new Set());
 	const [deletion, setDeletion] = useState<{ sources: SourceEntry[]; folders: SourceFolder[] } | null>(null);
 	const deleteOpen = deletion !== null;
-	const [directory, setDirectory] = useState<SourceDirectory>();
+	const [directory, setDirectory] = useState<SourceDirectory | undefined>(() => sourceSnapshots.peek());
 	const [directoryPending, setDirectoryPending] = useState(true);
 	const visibleDirectory = useMemo(() => directory && chainSourceDirectory(directory), [directory]);
 	const [directoryFailure, setDirectoryFailure] = useState("");
@@ -731,34 +736,36 @@ export function ChainTableOverlay({
 	}, [visibleDirectory]);
 	const requestVersion = useRef(0);
 	const directoryOpening = useRef(0);
-	const directoryRequest = useRef<AbortController | null>(null);
 	const mutationTail = useRef<Promise<unknown>>(Promise.resolve());
-	const readDirectory = useCallback(async () => {
+	const readDirectory = useCallback(async (fresh = false) => {
 		const version = ++requestVersion.current;
-		directoryRequest.current?.abort();
-		const request = new AbortController();
-		directoryRequest.current = request;
 		try {
-			const response = await fetch("/api/graph/sources", { cache: "no-store", signal: request.signal });
-			if (!response.ok) throw new Error("Could not read source organization.");
-			const body = await response.json() as SourceDirectory;
-			if (!request.signal.aborted && version === requestVersion.current) { setDirectory(body); setDirectoryPending(false); setDirectoryFailure(""); }
-		} catch (error) { if (!request.signal.aborted && version === requestVersion.current) setDirectoryFailure(error instanceof Error ? error.message : String(error)); }
+			const body = await sourceSnapshots.read(fresh);
+			if (version === requestVersion.current) {
+				startTransition(() => {
+					setDirectory(body);
+					setDirectoryPending(false);
+					setDirectoryFailure("");
+				});
+			}
+		} catch (error) { if (version === requestVersion.current) setDirectoryFailure(error instanceof Error ? error.message : String(error)); }
 	}, []);
 	useEffect(() => {
-		if (open) void readDirectory();
+		if (open) {
+			const cached = sourceSnapshots.peek();
+			if (cached) setDirectory((previous) => previous ?? cached);
+			void readDirectory();
+		}
 		return () => {
 			requestVersion.current++;
 			directoryOpening.current++;
-			directoryRequest.current?.abort();
-			directoryRequest.current = null;
 			// Keep cached organization, but require fresh source kinds on EACH opening.
 			setDirectoryPending(true);
 		};
 	}, [open, readDirectory]);
-	useServerEvent("sources-changed", () => { if (open) void readDirectory(); });
-	useServerEvent("chats-changed", () => { if (open) void readDirectory(); });
-	useServerResync(() => { if (open) void readDirectory(); });
+	useServerEvent("sources-changed", () => { if (open) void readDirectory(true); });
+	useServerEvent("chats-changed", () => { if (open) void readDirectory(true); });
+	useServerResync(() => { if (open) void readDirectory(true); });
 	const changeOrganization: OrganizationChange = (action) => {
 		const opening = directoryOpening.current;
 		// Serialize this page's edits, and invalidate older notify-then-fetch reads.
@@ -833,7 +840,7 @@ export function ChainTableOverlay({
 					pickerChrome={pickerChrome}
 					keyboardActive={keyboardActive && !deleteOpen}
 					directory={directory}
-					onOrganizationChange={directory ? changeOrganization : undefined}
+					onOrganizationChange={directory && !directoryPending ? changeOrganization : undefined}
 					selectedFolders={selectedFolders}
 					selectedSources={selectedSources}
 					onToggleSource={(id, next) => toggleEntries("source", id, next)}
@@ -891,7 +898,7 @@ export function ChainTableOverlay({
 						} finally {
 							// A failed response can still follow partial disk writes.
 							// Refresh graph content as well as the directory, in both home modes.
-							void readDirectory();
+							void readDirectory(true);
 							window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { graphRevision } }));
 						}
 					});
