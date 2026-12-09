@@ -86,7 +86,7 @@ it("produces the complete rooted skill, matching versions, current example layou
 	for (const id of AUTHORING_PROJECTS) {
 		const prefix = `learnharness-plugins/plugins/${id}/`;
 		const names = [...entries.keys()].filter(name => name.startsWith(prefix));
-		const tracked = execFileSync("git", ["ls-files", `plugins/${id}`], { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8" }).trim().split("\n").filter(Boolean);
+		const tracked = execFileSync("git", ["ls-files", "-z", `plugins/${id}`], { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8" }).split("\0").filter(Boolean);
 		assert.deepEqual(names.map(name => name.slice("learnharness-plugins/".length)).sort(), tracked.sort(), `Complete canonical project: ${id}`);
 		assert.ok(names.some(name => name.startsWith(prefix + "src/")), id);
 		for (const name of names) {
@@ -146,10 +146,10 @@ it("refuses unsafe example contents, source symlinks and output symlinks without
 		const outside = path.join(root, "keep.txt"); fs.writeFileSync(outside, "preserve");
 		if (mode === "data") fs.mkdirSync(path.join(dist, "data"));
 		if (mode === "credentials") fs.writeFileSync(path.join(dist, ".env.local"), "private");
-		if (mode === "source-link") fs.symlinkSync(outside, path.join(dist, "linked.js"));
+		if (mode === "source-link") fs.symlinkSync(outside, path.join(dist, "linked.js"), process.platform === "win32" ? "junction" : "file");
 		if (mode.includes("output-link")) {
 			fs.mkdirSync(path.join(root, "public"));
-			fs.symlinkSync(mode.startsWith("dangling") ? path.join(root, "missing") : root, path.join(root, "public/plugin-authoring"), "dir");
+			fs.symlinkSync(mode.startsWith("dangling") ? path.join(root, "missing") : root, path.join(root, "public/plugin-authoring"), process.platform === "win32" ? "junction" : "dir");
 		}
 		assert.throws(() => buildPluginAuthoring({ root }), /Refusing/);
 		assert.equal(fs.readFileSync(outside, "utf8"), "preserve");
@@ -163,7 +163,7 @@ it("rejects every curated source-file symlink before replacing existing outputs"
 		try {
 			const source = path.join(root, relative), target = path.join(external, path.basename(source));
 			fs.copyFileSync(source, target);
-			fs.unlinkSync(source); fs.symlinkSync(target, source);
+			fs.unlinkSync(source); fs.symlinkSync(target, source, process.platform === "win32" ? "junction" : "file");
 			assert.throws(() => buildPluginAuthoring({ root }), /Refusing.*symlink/, relative);
 			assert.deepEqual(fs.readFileSync(built.archive), archive, relative);
 			assert.deepEqual(fs.readFileSync(path.join(built.directory, "SKILL.md")), skill, relative);
@@ -178,7 +178,7 @@ it("rejects source ancestor-directory symlinks before replacing existing outputs
 		try {
 			const source = path.join(root, relative), target = path.join(external, "source");
 			fs.cpSync(source, target, { recursive: true });
-			fs.rmSync(source, { recursive: true }); fs.symlinkSync(target, source, "dir");
+			fs.rmSync(source, { recursive: true }); fs.symlinkSync(target, source, process.platform === "win32" ? "junction" : "dir");
 			assert.throws(() => buildPluginAuthoring({ root }), /Refusing.*symlink/, relative);
 			assert.deepEqual(fs.readFileSync(built.archive), archive, relative);
 			assert.deepEqual(fs.readFileSync(path.join(built.directory, "SKILL.md")), skill, relative);

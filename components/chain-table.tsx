@@ -736,11 +736,14 @@ export function ChainTableOverlay({
 	}, [visibleDirectory]);
 	const requestVersion = useRef(0);
 	const directoryOpening = useRef(0);
+	const directoryLifetime = useRef<AbortController | null>(null);
 	const mutationTail = useRef<Promise<unknown>>(Promise.resolve());
 	const readDirectory = useCallback(async (fresh = false) => {
+		const lifetime = directoryLifetime.current;
+		if (!lifetime) return;
 		const version = ++requestVersion.current;
 		try {
-			const body = await sourceSnapshots.read(fresh);
+			const body = await sourceSnapshots.read(fresh, lifetime.signal);
 			if (version === requestVersion.current) {
 				startTransition(() => {
 					setDirectory(body);
@@ -751,14 +754,17 @@ export function ChainTableOverlay({
 		} catch (error) { if (version === requestVersion.current) setDirectoryFailure(error instanceof Error ? error.message : String(error)); }
 	}, []);
 	useEffect(() => {
-		if (open) {
-			const cached = sourceSnapshots.peek();
-			if (cached) setDirectory((previous) => previous ?? cached);
-			void readDirectory();
-		}
+		if (!open) return;
+		const lifetime = new AbortController();
+		directoryLifetime.current = lifetime;
+		const cached = sourceSnapshots.peek();
+		if (cached) setDirectory((previous) => previous ?? cached);
+		void readDirectory();
 		return () => {
 			requestVersion.current++;
 			directoryOpening.current++;
+			directoryLifetime.current = null;
+			lifetime.abort();
 			// Keep cached organization, but require fresh source kinds on EACH opening.
 			setDirectoryPending(true);
 		};

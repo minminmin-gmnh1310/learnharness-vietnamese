@@ -46,13 +46,24 @@ await write("keyfiles/.auth.json.tmp-123");
 const uuid = "12345678-1234-4123-8123-123456789abc";
 const authTemp = await write(`keyfiles/custom-keys.json.tmp-${uuid}`);
 for (const name of ["chatgpt", "github-copilot", "xai"]) await write(`keyfiles/${name}-credentials.json.${uuid}.tmp`);
-const targetKey = await write("relocated-token");
+const directoryAliases = process.platform === "win32";
+const targetKey = await write(directoryAliases ? "keyfiles/custom-keys.json" : "relocated-token");
+const keyAlias = directoryAliases
+	? path.join(home, "notes", "credential-alias", path.basename(targetKey))
+	: path.join(home, "notes", "key-alias");
+const tempAlias = directoryAliases
+	? path.join(home, "notes", "credential-alias", path.basename(authTemp))
+	: path.join(home, "notes", "key-temp-alias");
 await link(path.join(root, "keyfiles"), path.join(root, "private"), true);
-await link(targetKey, auth);
 await link(path.join(root, "transcripts"), path.join(home, ".claude"), true);
 await link(path.join(home, ".ssh"), path.join(home, "notes", "keys"), true);
-await link(targetKey, path.join(home, "notes", "key-alias"));
-await link(authTemp, path.join(home, "notes", "key-temp-alias"));
+if (directoryAliases) {
+	await link(path.dirname(targetKey), path.dirname(keyAlias), true);
+} else {
+	await link(targetKey, auth);
+	await link(targetKey, keyAlias);
+	await link(authTemp, tempAlias);
+}
 await link(home, path.join(root, "home-alias"), true);
 await link(home, path.join(root, "home-alias-2"), true);
 await write("keyfiles/data/chats/session.json", "synthetic learning conversation\n");
@@ -82,8 +93,8 @@ const denied = /Access denied: .* is a protected location/;
 
 describe("source access: configured credentials only", () => {
 	const protectedFiles = [
-		auth, targetKey, path.join(home, "notes", "key-alias"),
-		authTemp, `${auth}.tmp-${uuid}`, path.join(home, "notes", "key-temp-alias"),
+		auth, targetKey, keyAlias,
+		authTemp, `${auth}.tmp-${uuid}`, tempAlias,
 		...(["chatgpt", "github-copilot", "xai"].flatMap((name) => [
 			path.join(root, "private", `${name}-credentials.json`),
 			path.join(root, "keyfiles", `${name}-credentials.json`),
@@ -183,9 +194,11 @@ describe("source access: canonical roots and all tool paths", () => {
 	});
 
 	it("uses the checked target for an ordinary file alias, and preserves missing-file errors", async () => {
-		const alias = path.join(home, "notes", "topic-alias");
-		await link(path.join(home, "notes", "topic.md"), alias);
-		assert.equal(resolveSourcePath(alias), path.join(home, "notes", "topic.md"));
+		const original = path.join(home, "notes", "topic.md");
+		const alias = directoryAliases ? path.join(home, "notes-alias", "topic.md") : path.join(home, "notes", "topic-alias");
+		if (directoryAliases) await link(path.dirname(original), path.dirname(alias), true);
+		else await link(original, alias);
+		assert.equal(resolveSourcePath(alias), original);
 		assert.match(await text(readTool, { path: alias }), /ordinary study notes/);
 		await assert.rejects(readTool.execute!("s", { path: "notes/absent" }), /ENOENT/);
 		await assert.rejects(readTool.execute!("s", { path: "notes/keys/absent" }), denied);
@@ -194,8 +207,11 @@ describe("source access: canonical roots and all tool paths", () => {
 	for (const name of [".env", ".env.example", ".env.template", ".ENV.production"]) {
 		it(`denies ${name} outside home, including through a differently named alias`, async () => {
 			const file = path.join(root, "elsewhere", name);
-			const alias = path.join(home, "notes", `alias-${name}`);
-			await link(file, alias);
+			const alias = directoryAliases
+				? path.join(home, "notes", `alias-${name}`, name)
+				: path.join(home, "notes", `alias-${name}`);
+			if (directoryAliases) await link(path.dirname(file), path.dirname(alias), true);
+			else await link(file, alias);
 			await assert.rejects(readTool.execute!("s", { path: file }), denied);
 			await assert.rejects(readTool.execute!("s", { path: alias }), denied);
 		});
@@ -318,7 +334,7 @@ describe("source access: credential case aliases on the fixture filesystem", () 
 			path.join(root, "keyfiles", "CHATGPT-CREDENTIALS.JSON"),
 			path.join(root, "KEYFILES", "github-copilot-credentials.json"),
 			path.join(root, "KEYFILES", "XAI-CREDENTIALS.JSON"),
-			path.join(root, "RELOCATED-TOKEN"),
+			path.join(root, path.relative(root, targetKey).toUpperCase()),
 			path.join(root, "KEYFILES", ".auth.json.tmp-123"),
 			path.join(root, "KEYFILES", `chatgpt-credentials.json.${uuid}.tmp`),
 			path.join(root, "KEYFILES", `CUSTOM-KEYS.JSON.tmp-${uuid}`),
@@ -351,8 +367,10 @@ describe("source access: credential case aliases on the fixture filesystem", () 
 				assert.match(pdf.brief, /^PDF failed: Access denied:/);
 			}
 		} finally {
-			await fs.unlink(auth);
-			await link(targetKey, auth);
+			if (!directoryAliases) {
+				await fs.unlink(auth);
+				await link(targetKey, auth);
+			}
 		}
 	});
 });

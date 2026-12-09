@@ -9,6 +9,8 @@
 - [MODEL_SLOTS](#model_slots) — supporting declaration
 - [ModelSlot](#modelslot) — supporting declaration
 - [ModelSlotName](#modelslotname) — supporting declaration
+- [STUDY_MODES](#study_modes) — supporting declaration
+- [StudyMode](#studymode) — supporting declaration
 
 ## BACKGROUND_MODEL_ROLES
 
@@ -122,3 +124,25 @@ export type ModelSlotName = (typeof MODEL_SLOTS)[number];
 ```
 
 **Related types:** [MODEL_SLOTS](settings.md#model_slots).
+
+## STUDY_MODES
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+declare const STUDY_MODES: readonly [
+    "fast",
+    "balanced",
+    "deep"
+];
+```
+
+## StudyMode
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export type StudyMode = (typeof STUDY_MODES)[number];
+```
+
+**Related types:** [STUDY_MODES](settings.md#study_modes).

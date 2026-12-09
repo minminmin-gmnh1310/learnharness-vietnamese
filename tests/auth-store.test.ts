@@ -41,12 +41,14 @@ describe("AuthStore adapter", () => {
 		assert.equal(authStore.authVars().OPENROUTER_API_KEY, "sk-or-v1-abc");
 	});
 
-	it("the file is mode 0600 (secrets), also after rewrites", () => {
-		authStore.setAuthVar("DEEPGRAM_API_KEY", "d".repeat(40));
-		const first = fs.statSync(AUTH_FILE).mode & 0o777;
-		assert.equal(first, 0o600);
-		authStore.setAuthVar("DEEPGRAM_API_KEY", "e".repeat(40));
-		assert.equal(fs.statSync(AUTH_FILE).mode & 0o777, 0o600, "rewrite keeps 0600");
+	it("the writer requests mode 0600 (secrets), also after rewrites", (t) => {
+		const chmod = t.mock.method(fs, "fchmodSync");
+		for (const value of ["d".repeat(40), "e".repeat(40)]) {
+			authStore.setAuthVar("DEEPGRAM_API_KEY", value);
+			assert.equal(authStore.authVars().DEEPGRAM_API_KEY, value);
+			if (process.platform !== "win32") assert.equal(fs.statSync(AUTH_FILE).mode & 0o777, 0o600);
+		}
+		assert.deepEqual(chmod.mock.calls.map(({ arguments: [, mode] }) => mode), [0o600, 0o600]);
 	});
 
 	it("set preserves unknown vars verbatim (forward-compat)", () => {

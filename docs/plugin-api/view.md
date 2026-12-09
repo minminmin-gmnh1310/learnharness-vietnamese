@@ -75,6 +75,7 @@ export interface LhViewPart extends Record<string, unknown> {
     toolCallId?: string;
     sourceMessageId?: string;
     sourceContentIndex?: number;
+    answerMessageId?: string;
     pluginQuestion?: Exclude<PluginQuestionAnnotationRead, {
         status: "absent";
     }>;
@@ -99,6 +100,7 @@ export interface LhViewPart extends Record<string, unknown> {
 - [toolCallId](#lhviewpart-toolcallid)
 - [sourceMessageId](#lhviewpart-sourcemessageid)
 - [sourceContentIndex](#lhviewpart-sourcecontentindex)
+- [answerMessageId](#lhviewpart-answermessageid)
 - [pluginQuestion](#lhviewpart-pluginquestion)
 - [pluginProblem](#lhviewpart-pluginproblem)
 - [input](#lhviewpart-input)
@@ -150,6 +152,14 @@ sourceMessageId?: string;
 
 ```ts
 sourceContentIndex?: number;
+```
+
+### LhViewPart answerMessageId
+
+The persisted answer owns the deep link to its question card.
+
+```ts
+answerMessageId?: string;
 ```
 
 ### LhViewPart pluginQuestion

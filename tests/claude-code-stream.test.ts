@@ -118,6 +118,12 @@ function createFakeRun(
 			stdio: ["pipe", "pipe", "pipe", "ipc"],
 		}) as ChildProcessWithoutNullStreams;
 		t.after(() => child.kill("SIGKILL"));
+		if (process.platform === "win32" && scenario.includes(JSON.stringify({ fake: "ignore-term" }))) {
+			// Windows terminates immediately on SIGTERM. Simulate a child that
+			// ignores it so the test still exercises the shutdown race.
+			const kill = child.kill.bind(child);
+			t.mock.method(child, "kill", (signal: Parameters<typeof kill>[0] = "SIGTERM") => signal === "SIGTERM" ? true : kill(signal));
+		}
 		calls.push({
 			args,
 			cwd: options.cwd,
@@ -982,7 +988,7 @@ test("cwd is an empty temp dir; prompt and mcp config live in a separate private
 	assert.ok(!privateDir.startsWith(call.cwd + sep));
 	assert.equal(dirname(getFlagValue(call.args, "--mcp-config")), privateDir);
 	assert.equal(call.systemPrompt, "You are a tutor.");
-	assert.equal(call.mcpConfigMode, 0o600);
+	if (process.platform !== "win32") assert.equal(call.mcpConfigMode, 0o600);
 
 	const mcpConfig = JSON.parse(call.mcpConfig) as { mcpServers: Record<string, { url: string }> };
 	assert.match(mcpConfig.mcpServers.learnharness?.url ?? "", /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
@@ -1602,11 +1608,12 @@ test("a late MCP compatibility error cannot restore a cancelled worker continuat
 	t.after(() => worker.close());
 	const parked = await runTurn(worker.streamFn, [HI], { signal: controller.signal });
 	const retired = getOnlyCall(retiring.calls);
+	const signalChild = t.mock.method(retired.child, "kill");
 	let stderr = "";
 	retired.child.stderr.on("data", chunk => { stderr += String(chunk); });
 	controller.abort();
 	worker.close();
-	assert.equal(retired.child.killed, true, "retirement has signalled the child");
+	assert.equal(signalChild.mock.callCount(), 1, "retirement has signalled the child");
 	retired.child.send("send late incompatible call");
 	await assertCleanedUp(retired);
 	assert.match(stderr, /compatibility error: MCP calls must include a unique claudecode\/toolUseId/,

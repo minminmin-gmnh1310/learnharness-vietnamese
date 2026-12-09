@@ -37,6 +37,7 @@ after(() => {
 
 const { sendToUserTool } = await import("../src/agent/tools/send-to-user.ts");
 const { practiceTools } = await import("../src/agent/tools/practice.ts");
+const { practicePedagogyState } = await import("../src/core/practice-pedagogy.ts");
 const { NARRATION_BLOCK_REASON, NARRATION_GUARD_MAX_BLOCKS, SEND_TO_USER_DELIVERY_RULE } = await import("../src/agent/narration-guard.ts");
 const { bareQuestionTools, createProberAgent, createTeacherAgent, createPracticeAgent, composeInstructions } = await import("../src/agent/teacher-agent.ts");
 const { SEND_TO_USER_TOOL, activeProblemOf, asAgentMessages, danglingQuestionOf, newUserMessage, sendToUserText, toLlmMessages, userFacingTextOf } = await import("../src/core/native-messages.ts");
@@ -110,7 +111,8 @@ describe("send_to_user model gate", () => {
 					assert.equal(output!.description, sendToUserTool.description);
 					assert.equal(typeof output!.prepareArguments, "function", "standard argument healing is wired");
 				}
-				const composed = composeInstructions(kind as keyof typeof factories);
+				const practiceState = kind === "practice" ? practicePedagogyState([]) : undefined;
+				const composed = composeInstructions(kind as keyof typeof factories, undefined, undefined, undefined, undefined, practiceState);
 				assert.equal(agent.state.systemPrompt, guarded ? `${composed}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composed);
 			}
 		});

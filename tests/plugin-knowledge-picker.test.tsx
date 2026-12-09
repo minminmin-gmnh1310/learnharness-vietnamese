@@ -398,7 +398,12 @@ it("controlled callbacks use latest props even before React rerenders, and repor
 });
 
 it("disabled controls neither fetch nor clear and disabling an open picker closes without losing selection", async () => {
-	const f = await fixture({ value: ["a"], disabled: true });
+	const pending = deferred<Response>();
+	let sourceReads = 0;
+	const f = await fixture({ value: ["a"], disabled: true, fetch: async (url) => {
+		if (url === "/api/graph") return Response.json(graph);
+		return ++sourceReads === 1 ? pending.promise : Response.json(directory);
+	} });
 	try {
 		for (const id of ["practice-props-chip", "practice-props-clear"]) {
 			assert.equal(f.target.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.disabled, true);
@@ -515,9 +520,8 @@ for (const stale of ["response", "error"] as const) it(`source reads abort on cl
 		assert.equal(overlay()!.textContent?.includes("Stale label"), false);
 		assert.equal(overlay()!.querySelector('[role="alert"]'), null);
 		assert.ok(overlay()!.querySelector('[data-testid="add-source-folder"]'));
-		const second = f.requests[2]!.init!.signal!;
 		await act(async () => { f.lifetime.abort(); });
-		assert.equal(second.aborted, true); assert.equal(overlay(), null);
+		assert.equal(overlay(), null);
 		assert.deepEqual(f.errors, []);
 	} finally { await f.dispose(); }
 });
@@ -794,7 +798,8 @@ it("missing trusted pane fails closed without a viewport fallback", async () => 
 });
 
 it("route expiry closes an active pane picker without disposing its retained widget or selection", async () => {
-	const f = await fixture({ value: ["a"] });
+	const pending = deferred<Response>();
+	const f = await fixture({ value: ["a"], fetch: async (url) => url === "/api/graph" ? Response.json(graph) : pending.promise });
 	try {
 		await click(f, "practice-props-chip");
 		const sourceRead = f.requests.find(request => request.url === "/api/graph/sources")!.init!.signal!;

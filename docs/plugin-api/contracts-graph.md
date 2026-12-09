@@ -11,6 +11,7 @@
 - [GraphEdge](#graphedge) — supporting declaration
 - [GraphNode](#graphnode)
 - [GraphSnapshot](#graphsnapshot)
+- [GraphViewNode](#graphviewnode) — supporting declaration
 - [NotesSource](#notessource)
 - [Position](#position)
 - [ProvenancePoint](#provenancepoint) — supporting declaration
@@ -308,7 +309,8 @@ A very short label for the node — a compact handle like a glossary
 headword ("Will to power", "Divine command theory"): what the graph
 shows at a glance. Presentational only — not unique, not an identity
 key, never precise: the statement carries the precision. Set at
-creation (first line defines); a link-append never changes it.
+creation (first line defines). A Vietnamese merge may replace the
+canonical wording and preserve the former wording as aliases.
 
 ```ts
 name: string;
@@ -328,8 +330,8 @@ statement: string;
 
 ### GraphNode aliases
 
-Verbatim phrasings sessions used for this proposition (the identity
-audit trail — how the world said what the node says).
+Alternate phrasings, including former canonical wording retained
+when a Vietnamese finding is merged into this proposition.
 
 ```ts
 aliases: string[];
@@ -358,8 +360,8 @@ layout and provenance data. Derived arrows/junctions are not stored arguments.
 
 ```ts
 export interface GraphSnapshot {
-    nodes: GraphNode[];
-    propositions: GraphNode[];
+    nodes: GraphViewNode[];
+    propositions: GraphViewNode[];
     edges: GraphEdge[];
     logicalEdges: GraphEdge[];
     impLinks: Array<{
@@ -376,7 +378,7 @@ export interface GraphSnapshot {
 }
 ```
 
-**Related types:** [Cluster](contracts-graph.md#cluster), [GraphChain](contracts-graph.md#graphchain), [GraphEdge](contracts-graph.md#graphedge), [GraphNode](contracts-graph.md#graphnode), [Position](contracts-graph.md#position).
+**Related types:** [Cluster](contracts-graph.md#cluster), [GraphChain](contracts-graph.md#graphchain), [GraphEdge](contracts-graph.md#graphedge), [GraphViewNode](contracts-graph.md#graphviewnode), [Position](contracts-graph.md#position).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -398,7 +400,7 @@ Canvas nodes: propositions plus derived implication nodes for multi-premise
 chains. Each implication node uses its chain's ID.
 
 ```ts
-nodes: GraphNode[];
+nodes: GraphViewNode[];
 ```
 
 ### GraphSnapshot propositions
@@ -408,7 +410,7 @@ The STORED proposition nodes alone (no derived implication nodes)
 (the chain table) take this list, never the canvas image.
 
 ```ts
-propositions: GraphNode[];
+propositions: GraphViewNode[];
 ```
 
 ### GraphSnapshot edges
@@ -500,6 +502,30 @@ the view then falls back to its own one-shot forceAtlas2 pass.
 
 ```ts
 positions?: Record<string, Position>;
+```
+
+## GraphViewNode
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export interface GraphViewNode extends GraphNode {
+    subjectIds?: string[];
+}
+```
+
+**Related types:** [GraphNode](contracts-graph.md#graphnode).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [subjectIds](#graphviewnode-subjectids)
+
+### GraphViewNode subjectIds
+
+Subjects of the surviving sessions in this node's provenance.
+
+```ts
+subjectIds?: string[];
 ```
 
 ## NotesSource

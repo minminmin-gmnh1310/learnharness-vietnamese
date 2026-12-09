@@ -8,6 +8,7 @@ import { installPluginLocal } from "../scripts/install-plugin-local.mjs";
 import { parsePluginManifest } from "../src/core/plugins.ts";
 
 const helper = path.resolve(import.meta.dirname, "../scripts/install-plugin-local.mjs");
+const directoryLink = process.platform === "win32" ? "junction" : "dir";
 function fixture(run: (f: { root: string; project: string; directory: string; installed: string; write: (name: string, data: string) => void; manifest: Record<string, unknown> }) => void) {
 	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lh-install-local-")));
 	const project = path.join(root, "source project"), directory = path.join(root, "app profile", "plugins"), installed = path.join(directory, "test-plugin");
@@ -90,11 +91,12 @@ it("refuses non-distributable contents, file and directory symlinks, including m
 		if (["manifest-link", "asset-link", "asset-parent-link", "dist-link"].includes(mode)) {
 			const entry = mode === "manifest-link" ? "manifest.json" : mode === "asset-link" ? "assets/chunk.js" : mode === "asset-parent-link" ? "assets" : "";
 			const source = path.join(project, "dist", entry), target = path.join(root, "external");
-			fs.renameSync(source, target); fs.symlinkSync(target, source, fs.statSync(target).isDirectory() ? "dir" : "file");
+			fs.renameSync(source, target);
+			fs.symlinkSync(target, source, process.platform === "win32" || fs.statSync(target).isDirectory() ? directoryLink : "file");
 		}
 		let source = project, target = directory;
-		if (mode === "project-link") { source = path.join(root, "project-link"); fs.symlinkSync(project, source, "dir"); }
-		if (mode === "directory-link") { target = path.join(root, "directory-link"); fs.symlinkSync(directory, target, "dir"); }
+		if (mode === "project-link") { source = path.join(root, "project-link"); fs.symlinkSync(project, source, directoryLink); }
+		if (mode === "directory-link") { target = path.join(root, "directory-link"); fs.symlinkSync(directory, target, directoryLink); }
 		assert.throws(() => installPluginLocal({ project: source, pluginsDirectory: target }), /Refusing/);
 		unchanged(installed);
 	});
@@ -103,9 +105,9 @@ it("refuses linked target plugin/dist and misplaced target dist/data, even dangl
 	for (const mode of ["plugin", "dist", "data", "dangling-data"]) fixture(({ root, project, directory, installed }) => {
 		const source = mode === "plugin" ? installed : mode === "dist" ? path.join(installed, "dist") : path.join(installed, "dist/data");
 		const external = path.join(root, "external");
-		if (mode === "plugin" || mode === "dist") { fs.renameSync(source, external); fs.symlinkSync(external, source, "dir"); }
+		if (mode === "plugin" || mode === "dist") { fs.renameSync(source, external); fs.symlinkSync(external, source, directoryLink); }
 		else if (mode === "data") fs.mkdirSync(source);
-		else fs.symlinkSync(external, source, "dir");
+		else fs.symlinkSync(external, source, directoryLink);
 		assert.throws(() => installPluginLocal({ project, pluginsDirectory: directory }), /Refusing/);
 		assert.equal(fs.readFileSync(path.join(installed, "dist/main.js"), "utf8"), "old code");
 		assert.equal(fs.readFileSync(path.join(installed, "data/private.json"), "utf8"), "installed data");
@@ -138,7 +140,11 @@ it("if rollback itself fails, retains and reports the previous dist backup rathe
 }));
 it("the documented npm command builds and installs without a checkout, and build failure prevents installation", () => fixture(({ root, project, directory, installed, write }) => {
 	fs.mkdirSync(path.join(project, "scripts")); fs.copyFileSync(helper, path.join(project, "scripts/install-plugin-local.mjs"));
-	write("source project/package.json", JSON.stringify({ private: true, scripts: { build: 'node -e "process.exit(Number(process.env.FAIL_BUILD || 0))"', "install:local": "npm run build && node scripts/install-plugin-local.mjs" } }));
+	write("source project/package.json", JSON.stringify({ private: true, scripts: {
+		build: 'node -e "process.exit(Number(process.env.FAIL_BUILD || 0))"',
+		"preinstall:local": "npm run build",
+		"install:local": "node scripts/install-plugin-local.mjs",
+	} }));
 	const npm = process.env.npm_execpath;
 	assert.ok(npm, "test must run under npm");
 	const execute = (fail: string) => spawnSync(process.execPath, [npm, "run", "install:local", "--", directory], { cwd: project, encoding: "utf8", env: { ...process.env, HOME: root, FAIL_BUILD: fail } });

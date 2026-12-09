@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sourceSnapshots } from "../components/graph-snapshots.ts";
+import { createSnapshotReader, sourceSnapshots } from "../components/graph-snapshots.ts";
 
 test("keeps a warm snapshot, shares reads, and revalidates after an in-flight response", async (t) => {
 	const body = (label: string) => ({
@@ -32,4 +32,29 @@ test("keeps a warm snapshot, shares reads, and revalidates after an in-flight re
 	assert.equal((await oldRead).sources[0]?.label, "Newest");
 	assert.equal(sourceSnapshots.peek()?.sources[0]?.label, "Newest");
 	assert.equal(fetch.mock.callCount(), 4);
+});
+
+test("closing one reader preserves shared work, closing the last discards its late response", async (t) => {
+	const snapshots = createSnapshotReader<{ label: string }>("/api/snapshot");
+	const first = new AbortController();
+	const second = new AbortController();
+	let respond: ((response: Response) => void) | undefined;
+	let transportSignal!: AbortSignal;
+	t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+		if (respond) return Response.json({ label: "Reopened" });
+		transportSignal = options.signal!;
+		return new Promise<Response>((resolve) => { respond = resolve; });
+	});
+	const oldRead = snapshots.read(false, first.signal);
+	assert.equal(snapshots.read(false, second.signal), oldRead);
+	await Promise.resolve();
+	first.abort();
+	assert.equal(transportSignal.aborted, false);
+	second.abort();
+	assert.equal(transportSignal.aborted, true);
+	assert.deepEqual(await snapshots.read(), { label: "Reopened" });
+	assert.ok(respond);
+	respond(Response.json({ label: "Retired" }));
+	await assert.rejects(oldRead, { name: "AbortError" });
+	assert.deepEqual(snapshots.peek(), { label: "Reopened" });
 });

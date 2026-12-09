@@ -193,12 +193,13 @@ Keep the same project layout and build locally. Either copy the completed `dist/
 1. Copy `tools/install-plugin-local.mjs` from the extracted authoring skill into your
    project's `scripts/install-plugin-local.mjs`. In a LearnHarness checkout the same
    helper lives at `scripts/install-plugin-local.mjs`.
-2. Add this script to the plugin's `package.json`, alongside its existing `build` script:
+2. Add these scripts to the plugin's `package.json`, alongside its existing `build` script:
 
    ```json
    {
      "scripts": {
-       "install:local": "npm run build && node scripts/install-plugin-local.mjs"
+       "preinstall:local": "npm run build",
+       "install:local": "node scripts/install-plugin-local.mjs"
      }
    }
    ```

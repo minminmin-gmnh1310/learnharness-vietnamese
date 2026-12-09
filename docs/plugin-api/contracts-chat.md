@@ -156,6 +156,8 @@ export interface ChatRecord {
     createdAt: string;
     updatedAt: string;
     messages: LhMessage[];
+    subjectId?: string | null;
+    mistakeIds?: string[];
     imageSnapshots?: Record<string, ImageSnapshot>;
     kind?: ChatKind;
     tree?: PlanTree;
@@ -176,6 +178,8 @@ export interface ChatRecord {
 - [createdAt](#chatrecord-createdat)
 - [updatedAt](#chatrecord-updatedat)
 - [messages](#chatrecord-messages)
+- [subjectId](#chatrecord-subjectid)
+- [mistakeIds](#chatrecord-mistakeids)
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [kind](#chatrecord-kind)
 - [tree](#chatrecord-tree)
@@ -213,6 +217,22 @@ updatedAt: string;
 
 ```ts
 messages: LhMessage[];
+```
+
+### ChatRecord subjectId
+
+An absent value in an older record reads as unassigned.
+
+```ts
+subjectId?: string | null;
+```
+
+### ChatRecord mistakeIds
+
+The learner's selected targets for a mistake drill.
+
+```ts
+mistakeIds?: string[];
 ```
 
 ### ChatRecord imageSnapshots
@@ -299,6 +319,8 @@ worker roles use their own model resolution.
 
 ```ts
 export interface ChatSettings {
+    studyMode?: StudyMode;
+    interleave?: boolean;
     model?: {
         provider: string;
         id: string;
@@ -307,12 +329,32 @@ export interface ChatSettings {
 }
 ```
 
+**Related types:** [StudyMode](settings.md#studymode).
+
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [studyMode](#chatsettings-studymode)
+- [interleave](#chatsettings-interleave)
 - [model](#chatsettings-model)
 - [model.provider](#chatsettings-modelprovider)
 - [model.id](#chatsettings-modelid)
 - [thinkingLevel](#chatsettings-thinkinglevel)
+
+### ChatSettings studyMode
+
+Pacing pinned to this session. Legacy sessions resolve to balanced.
+
+```ts
+studyMode?: StudyMode;
+```
+
+### ChatSettings interleave
+
+Practice mixes patterns by default, including for older sessions.
+
+```ts
+interleave?: boolean;
+```
 
 ### ChatSettings model
 
@@ -358,6 +400,7 @@ inferred from the saved record.
 ```ts
 export interface ChatSummary {
     id: string;
+    subjectId?: string | null;
     title: string;
     createdAt: string;
     updatedAt: string;
@@ -375,6 +418,7 @@ export interface ChatSummary {
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [id](#chatsummary-id)
+- [subjectId](#chatsummary-subjectid)
 - [title](#chatsummary-title)
 - [createdAt](#chatsummary-createdat)
 - [updatedAt](#chatsummary-updatedat)
@@ -389,6 +433,12 @@ export interface ChatSummary {
 
 ```ts
 id: string;
+```
+
+### ChatSummary subjectId
+
+```ts
+subjectId?: string | null;
 ```
 
 ### ChatSummary title

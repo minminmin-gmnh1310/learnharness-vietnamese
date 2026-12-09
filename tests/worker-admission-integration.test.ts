@@ -303,7 +303,7 @@ test("same injected engine stays ungated for direct teacher/prober/practice, raw
 		await entered.promise;
 		await createTeacherAgent(undefined, { engine, tools: {} }).prompt("Synthetic lesson");
 		await createProberAgent({} as never, { engine, tools: {} }).prompt("Synthetic probe");
-		await createPracticeAgent({} as never, { engine, tools: {} }).prompt("Synthetic practice");
+		await createPracticeAgent({ chatId: "synthetic-practice", chatStore }, { engine, tools: {} }).prompt("Synthetic practice");
 		await engine.streamFn(engine.model, normalizeContext({ messages: [newUserMessage("Raw standalone inference")] })).result();
 		const chat = chatStore.createChat("Synthetic compaction");
 		chatStore.saveMessages(chat.id, [newUserMessage("x".repeat(100_000)), newUserMessage("y".repeat(100_000)), newUserMessage("z".repeat(100_000)), newUserMessage("recent")]);
