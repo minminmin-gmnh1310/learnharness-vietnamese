@@ -46,6 +46,7 @@ const { PUT: putSettingsSection } = await import("../app/api/settings/[section]/
 const { PUT: putPromptText, DELETE: deletePromptText } = await import("../app/api/settings/prompts/[...segment]/route.ts");
 const { GET: getPromptSegments } = await import("../app/api/settings/prompts/route.ts");
 const { readSettingsRecord } = await import("../src/server/index.ts");
+const runtimeGuidance = /\n\n---\n\n# (?:Study mode: |Scaffolding fade and transfer ladder)/;
 
 it("composes role-specific study guidance and keeps balanced prompts and local overrides", () => {
 	const expected = {
@@ -66,12 +67,33 @@ it("composes role-specific study guidance and keeps balanced prompts and local o
 			assert.match(fast, expected[role][0]);
 			assert.match(deep, expected[role][1]);
 			assert.notEqual(fast, deep);
-			assert.ok(fast.startsWith(balanced));
-			assert.ok(deep.startsWith(balanced));
+			const source = balanced.split(runtimeGuidance)[0]!;
+			assert.ok(fast.startsWith(source));
+			assert.ok(deep.startsWith(source));
 			if (role === "teacher") assert.match(balanced, /Local teaching method\./);
 		}
 	} finally {
 		promptOverrides.deleteOverride(segment);
+	}
+});
+
+it("injects the scope gate and mode-specific filtering into the teacher prompt", () => {
+	const guidance = {
+		fast: /core definitions, key formulas[\s\S]*exam-relevant problem types[\s\S]*Skip proofs, history, and edge cases/,
+		balanced: /core concepts plus essential intuition and conditions[\s\S]*Skip optional or bonus sections and redundant examples/,
+		deep: /underlying derivations, and generalization[\s\S]*Skip administrative slides, references, and tangential filler/,
+	} as const;
+
+	for (const mode of ["fast", "balanced", "deep"] as const) {
+		const prompt = teacherAgent.createTeacherAgent(undefined, { engine: fauxEngine(), studyMode: mode }).state.systemPrompt;
+		assert.match(prompt, /lecture slides, PDFs, or notes[\s\S]*core to the exam or curriculum[\s\S]*Further Reading[\s\S]*References/);
+		assert.match(prompt, /Cốt lõi sẽ học[\s\S]*3–6 focused steps[\s\S]*Đã lược bỏ \/ Mở rộng/);
+		assert.match(prompt, /confirm, drop items, or bring a skipped item back in[\s\S]*wait for approval before teaching Step 1/);
+		assert.match(prompt, /Bypass this approval gate for a single direct question, one specific problem to solve, or a targeted Mistake or Practice drill/);
+		assert.match(prompt, /at most 1–2 sentences[\s\S]*immediately return to the current step[\s\S]*only when the learner explicitly asks/);
+		assert.match(prompt, new RegExp(`# Study mode: ${mode}`));
+		assert.match(prompt, guidance[mode]);
+		assert.doesNotMatch(teacherAgent.composeInstructions("practice", undefined, mode), /Approve the scope before Step 1/);
 	}
 });
 
@@ -297,7 +319,7 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 				...fragmentsOf("src/agent/prompts/shared"),
 			].join("\n\n---\n\n");
 		};
-		assert.equal(composeInstructions("teacher"), oldLoader("teacher"));
+		assert.equal(composeInstructions("teacher").split(runtimeGuidance)[0], oldLoader("teacher"));
 		assert.equal(composeInstructions("prober"), oldLoader("prober"));
 	});
 
