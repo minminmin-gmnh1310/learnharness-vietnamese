@@ -46,7 +46,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const [models, setModels] = useState<ModelsSettings | undefined>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
-	const [session, setSession] = useState<{ settings?: ChatSettings }>();
+	const [session, setSession] = useState<{ settings?: ChatSettings; kind?: string }>();
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [savingSession, setSavingSession] = useState(false);
@@ -66,9 +66,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		if (chatId) {
 			const version = sessionVersion.current;
 			fetch(`/api/chats/${chatId}`)
-				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings }>; })
+				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings; kind?: string }>; })
 				.then((body) => {
-					if (!savingSessionRef.current && version === sessionVersion.current) setSession({ settings: body.settings });
+					if (!savingSessionRef.current && version === sessionVersion.current) setSession({ settings: body.settings, kind: body.kind });
 				})
 				.catch(() => {
 					/* same read-only posture as a models-section failure */
@@ -185,7 +185,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// shows the stored value). No notifySettingsSaved: the write touches
 	// one session's record, not the slots — no other surface reads it.
 	const saveChat = useCallback(
-		async (next: ChatSettings) => {
+		async (next: ChatSettings, payload: ChatSettings = next) => {
 			if (savingSessionRef.current) return;
 			savingSessionRef.current = true;
 			sessionVersion.current++;
@@ -195,7 +195,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				const res = await fetch(`/api/chats/${chatId}/settings`, {
 					method: "PUT",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(next),
+					body: JSON.stringify(payload),
 				});
 				if (!res.ok) {
 					const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -203,7 +203,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					return;
 				}
 				const stored = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
-				setSession({ settings: stored?.settings ?? next });
+				setSession((current) => ({ ...current, settings: stored?.settings ?? next }));
 				setOpen(null);
 			} catch {
 				setError("Could not reach the server — try again.");
@@ -294,6 +294,17 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					disabled={savingSession}
 					onChange={(studyMode) => void saveChat({ ...session.settings, studyMode })}
 				/>
+			)}
+			{chatId && session?.kind === "practice" && (
+				<label className="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground"
+					title="Tự bỏ xen kẽ khi luyện riêng một dạng hoặc một lỗi">
+					<input type="checkbox" className="size-3.5 accent-primary" checked={session.settings?.interleave !== false}
+						disabled={savingSession} onChange={(event) => {
+							const interleave = event.currentTarget.checked;
+							void saveChat({ ...session.settings, interleave }, { interleave });
+						}} />
+					Xen kẽ dạng bài
+				</label>
 			)}
 			{error && open === null && <span role="alert" className="text-xs text-error">{error}</span>}
 			<Hint

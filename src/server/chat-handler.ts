@@ -14,6 +14,9 @@ import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "..
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
+import { analyzeMistakes } from "../agent/subagents/mistakes.ts";
+import { createMistakeScanner, practiceMistakes } from "./mistakes.ts";
+import { practicePedagogyState } from "../core/practice-pedagogy.ts";
 import type { ModelRole } from "../../config.ts";
 import {
 	deliverJobResult,
@@ -47,7 +50,7 @@ import {
 	resolveRoleSpec,
 	resolveStudyMode,
 } from "../core/settings-resolution.ts";
-import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
+import { ModelsNotConfiguredError, ProviderKeyMissingError, modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
@@ -55,7 +58,7 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
-import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
+import { persistTurn, triggerExtraction, triggerMistakeCapture, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
@@ -161,6 +164,18 @@ export const extraction = createExtractionPipeline({
 	// refuses BEFORE any batch runs (the typed throw), never mid-run.
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+});
+
+export const scanMistakes = createMistakeScanner(stores, async (chatId, evidence, signal) => {
+	const provider = resolveStageProvider("extractor");
+	if (!provider) throw new ModelsNotConfiguredError([ROLE_SLOT.extractor]);
+	if (isSubscriptionProvider(provider) || provider === "chatgpt") await refreshConnectionCatalog(provider);
+	const engine = resolveEngine("extractor");
+	if (!engine) throw new ModelsNotConfiguredError([ROLE_SLOT.extractor]);
+	if (!providerKeyPresent(engine.model.provider)) {
+		throw new ProviderKeyMissingError(engine.model.provider, [ROLE_SLOT.extractor]);
+	}
+	return analyzeMistakes(chatId, evidence, engine, signal);
 });
 
 
@@ -385,7 +400,11 @@ export async function handleChatInput(
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
 	const studyMode = resolveStudyMode(record.settings);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher", undefined, studyMode).length / 4);
+	const subject = record.subjectId ? stores.subjectStore.get(record.subjectId) : null;
+	const mistakes = record.kind === "practice" ? practiceMistakes(record.mistakeIds) : undefined;
+	const practicePedagogy = record.kind === "practice" ? practicePedagogyState(record.messages, record.settings, record.mistakeIds?.length,
+		input.type === "text" || input.type === "thinking" ? input.text : undefined) : undefined;
+	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher", undefined, studyMode, subject, mistakes, practicePedagogy).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -747,6 +766,9 @@ export async function handleChatInput(
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
 		studyMode,
+		subject,
+		mistakes,
+		practicePedagogy,
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
@@ -887,6 +909,15 @@ export async function handleChatInput(
 				// merely because a local/provider refusal settled the running turn.
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
+				if (!isAborted && !callPurpose.background && (record.kind === "practice" || ["answer", "retry", "continue"].includes(input.type))
+					&& stamped.some((message) => message.role === "assistant"
+					&& message.stopReason !== "error" && message.stopReason !== "aborted")) {
+					// Earlier answers in the same batch can already be on disk, as can
+					// inputs whose previous reply failed. Scan from the preceding reply.
+					const fromIndex = record.messages.findLastIndex((message) => message.role === "assistant"
+						&& message.stopReason !== "error" && message.stopReason !== "aborted") + 1;
+					triggerMistakeCapture(scanMistakes, chatId, fromIndex);
+				}
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
 				// refolds this on the client after the turn settles. The
@@ -954,6 +985,7 @@ export async function handleChatInput(
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord) return null;
+						const freshSubject = freshRecord.subjectId ? stores.subjectStore.get(freshRecord.subjectId) : null;
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
@@ -965,7 +997,10 @@ export async function handleChatInput(
 								fresh.compaction?.thresholdTokens,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher", undefined, resolveStudyMode(freshRecord.settings)).length / 4),
+							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher", undefined,
+								resolveStudyMode(freshRecord.settings), freshSubject,
+								freshRecord.kind === "practice" ? practiceMistakes(freshRecord.mistakeIds) : undefined,
+								freshRecord.kind === "practice" ? practicePedagogyState(freshRecord.messages, freshRecord.settings, freshRecord.mistakeIds?.length) : undefined).length / 4),
 						};
 					}, chatId);
 			},

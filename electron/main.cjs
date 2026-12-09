@@ -1,5 +1,5 @@
 /**
- * LearnHarness — the Electron shell (wrapper milestone, 2026-09-17).
+ * Elnope Harness — the Electron shell (wrapper milestone, 2026-09-17).
  *
  * What this process is and is not:
  *   IS:  a thin launcher + security guard around the app's real server —
@@ -33,6 +33,7 @@ const { attachSubscriptionChild, subscriptionControl } = require("./subscription
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
+const { readPortableProfile } = require("./portable-profile.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -44,17 +45,31 @@ const path = require("node:path");
 // renderer owns the number; this is the IPC widen target).
 const SIDEBAR_AUTOCLOSE = 928;
 
-const PRODUCT_NAME = "LearnHarness";
+const PRODUCT_NAME = "Elnope Harness";
+const APP_ID = "com.elnope.harness";
 
-// APP NAME → userData (owner, 2026-10-10): the Application Support dir is
-// exactly "LearnHarness" in dev AND packaged. Packaged Electron would
-// otherwise derive it from package.json "name" (now lowercase
-// "learnharness"), and productName metadata alone doesn't reach app.name.
-// Must run before the LH_DEV_URL suffix below — dev becomes
-// "LearnHarness-dev".
+// Set the application name before Electron derives its default userData.
 app.setName(PRODUCT_NAME);
+if (process.platform === "win32") app.setAppUserModelId?.(APP_ID);
+const browserService = process.argv.includes("--browser-service");
+const portable = process.platform === "win32" && app.isPackaged && process.execPath
+	? readPortableProfile(process.execPath) : null;
+if (portable) {
+	fs.mkdirSync(portable.temp, { recursive: true });
+	app.setPath("temp", portable.temp);
+	process.env.TEMP = portable.temp;
+	process.env.TMP = portable.temp;
+	// The render helper is a second Chromium instance with its own cache.
+	const profile = browserService ? fs.mkdtempSync(path.join(portable.temp, "browser-service-")) : portable.profile;
+	const cache = path.join(profile, "chromium");
+	const crashDumps = path.join(profile, "crash-dumps");
+	for (const directory of [cache, crashDumps]) fs.mkdirSync(directory, { recursive: true });
+	app.setPath("userData", profile);
+	app.setPath("sessionData", cache);
+	app.setPath("crashDumps", crashDumps);
+}
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
-const DATA_DIR = () => path.join(app.getPath("userData"), "data");
+const DATA_DIR = () => portable?.data ?? path.join(app.getPath("userData"), "data");
 
 // Resolve the saved palette before window creation; renderer reports keep
 // it current after live saves. This helper needs no compiled server bundle.
@@ -89,7 +104,7 @@ function serverEntry() {
 // MUST run before the single-instance lock — a helper is a second
 // instance of this very binary, and before the LH_DEV_URL redirect — the
 // helper owns no user data at all.
-if (process.argv.includes("--browser-service")) {
+if (browserService) {
 	const { waitForBrowserService } = require("./browser-service-readiness.cjs");
 	// Own the helper's entire startup lifetime, including the readiness wait.
 	const lifetime = new AbortController();
@@ -223,6 +238,7 @@ function startServer(port) {
 				: [serverEntry()],
 			{
 				cwd: path.dirname(serverEntry()),
+				windowsHide: true,
 				env: {
 					...process.env,
 					ELECTRON_RUN_AS_NODE: "1",
@@ -543,6 +559,12 @@ function setupAutoUpdater() {
 		reportUpdateStatus("disabled");
 		return;
 	}
+	const feed = process.env.LH_UPDATE_FEED;
+	if (!feed) {
+		log("auto-update: no Elnope Harness update feed configured");
+		reportUpdateStatus("disabled");
+		return;
+	}
 	try {
 		autoUpdater = require("electron-updater").autoUpdater;
 	} catch (err) {
@@ -550,11 +572,7 @@ function setupAutoUpdater() {
 		reportUpdateStatus("disabled");
 		return;
 	}
-	const feed = process.env.LH_UPDATE_FEED;
-	if (feed) {
-		autoUpdater.setFeedURL({ provider: "generic", url: feed });
-		log(`auto-update: LH_UPDATE_FEED override → ${feed}`);
-	}
+	autoUpdater.setFeedURL({ provider: "generic", url: feed });
 	autoUpdater.autoDownload = true;
 	autoUpdater.autoInstallOnAppQuit = true;
 	// Route every updater log line through the shell's own log (userData/

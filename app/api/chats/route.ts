@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine, isStudyMode, resolveStudyMode } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
+import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, resolveMistakeDrill, resolveSubjectAssignment, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -21,15 +21,26 @@ export async function GET() {
 
 export async function POST(req: Request) {
 	const body = ((await req.json().catch(() => null)) ?? {}) as {
-		title?: unknown; kind?: unknown; graphContext?: unknown; studyMode?: unknown;
+		title?: unknown; kind?: unknown; graphContext?: unknown; studyMode?: unknown; subjectId?: unknown; mistakeIds?: unknown; interleave?: unknown;
 	};
 	if (body.studyMode !== undefined && !isStudyMode(body.studyMode)) {
 		return Response.json({ error: "studyMode must be fast, balanced, or deep" }, { status: 400 });
 	}
+	const assignment = resolveSubjectAssignment(body.subjectId);
+	if (!assignment.ok) return Response.json({ error: assignment.error }, { status: assignment.status });
+	const subject = assignment.value;
+	const drill = resolveMistakeDrill(body.mistakeIds, subject?.id);
+	if (!drill.ok) return Response.json({ error: drill.error }, { status: drill.status });
+	if (drill.ids && body.kind !== undefined && body.kind !== "practice") {
+		return Response.json({ error: "Mistake drills require a practice session" }, { status: 400 });
+	}
 	const title = typeof body.title === "string" ? body.title : "";
 	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
 	// record — the practice agent + its tools from turn 1, no extraction.
-	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
+	const kind = body.kind === "practice" || drill.ids ? ("practice" as const) : undefined;
+	if (body.interleave !== undefined && (typeof body.interleave !== "boolean" || kind !== "practice")) {
+		return Response.json({ error: "interleave must be a boolean for a practice session" }, { status: 400 });
+	}
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,
 	// the new-session default. From here the strong slot never reaches
@@ -40,12 +51,13 @@ export async function POST(req: Request) {
 	const record = readSettingsRecord();
 	const strong = record?.models?.strong;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, {
-		studyMode: body.studyMode ?? resolveStudyMode(record?.general),
+		studyMode: body.studyMode ?? (drill.ids && subject ? "fast" : subject?.defaultStudyMode) ?? resolveStudyMode(record?.general),
+		...(typeof body.interleave === "boolean" ? { interleave: body.interleave } : {}),
 		...(strong?.model ? {
 			model: { provider: strong.model.provider, id: strong.model.id },
 			thinkingLevel: strong.thinkingLevel,
 		} : {}),
-	});
+	}, subject?.id ?? null, drill.ids);
 	// The session's map context (owner, 2026-10-04): the picked
 	// propositions ride the CREATION — message[0] is a graph-context
 	// marker (a separate custom message BEFORE the learner's first user
@@ -73,5 +85,5 @@ export async function POST(req: Request) {
 		);
 		stores.chatStore.saveMessages(chat.id, [newGraphContextMessage(picks, chainLines)]);
 	}
-	return Response.json({ id: chat.id, title: chat.title });
+	return Response.json({ id: chat.id, title: chat.title, subjectId: chat.subjectId });
 }

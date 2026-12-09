@@ -137,3 +137,15 @@ export function triggerExtraction(
 		console.error(`[chat ${chatId}] extraction trigger failed:`, err);
 	}
 }
+
+/** Queue scanning after turn settlement so it never holds the reply's completion. */
+export function triggerMistakeCapture(scan: (chatId: string, options: { fromIndex: number }) => Promise<number>,
+	chatId: string, fromIndex: number): void {
+	if (process.env.NODE_ENV === "test") return;
+	setImmediate(() => {
+		void scan(chatId, { fromIndex }).catch((error) => {
+			if (error instanceof ModelsNotConfiguredError || error instanceof ProviderKeyMissingError) return;
+			console.error(`[chat ${chatId}] mistake capture failed:`, error);
+		});
+	});
+}

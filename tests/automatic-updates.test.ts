@@ -14,7 +14,7 @@ const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url))
 const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
 
-function fixture({ packaged = true, updaterMissing = false, platform = "darwin", home = "/fixture/home" } = {}) {
+function fixture({ packaged = true, updaterMissing = false, platform = "darwin", home = "/fixture/home", feed = "https://updates.example.test/elnope" } = {}) {
 	let settings: string | Error = JSON.stringify({ version: 1, general: { autoUpdate: true } });
 	const settingsReads: string[] = [];
 	const order: string[] = [];
@@ -31,6 +31,7 @@ function fixture({ packaged = true, updaterMissing = false, platform = "darwin",
 		autoInstallOnAppQuit = false;
 		result: object | null = { updateInfo: { version: "0.3.7" } };
 		failure: Error | null = null;
+		setFeedURL() {}
 		checkForUpdates() {
 			this.checks++;
 			this.emit("checking-for-update");
@@ -72,7 +73,7 @@ function fixture({ packaged = true, updaterMissing = false, platform = "darwin",
 	}
 	const app = Object.assign(new EventEmitter(), {
 		isPackaged: packaged,
-		name: "LearnHarness",
+		name: "Elnope Harness",
 		setName() {},
 		getPath: (name: string) => name === "home" ? home : userData,
 		setPath: (_: string, value: string) => { userData = value; },
@@ -106,7 +107,7 @@ function fixture({ packaged = true, updaterMissing = false, platform = "darwin",
 			};
 			return mainRequire(id);
 		},
-		process: { argv: [], env: { LH_DEV_URL: "http://127.0.0.1:9000" }, platform, on() {} },
+		process: { argv: [], env: { LH_DEV_URL: "http://127.0.0.1:9000", LH_UPDATE_FEED: feed }, platform, on() {} },
 		__dirname: path.dirname(mainFile), URL, AbortController,
 		setInterval: (callback: () => void, delay: number) => intervals.push({ callback, delay }),
 		setTimeout() {},
@@ -127,13 +128,21 @@ function fixture({ packaged = true, updaterMissing = false, platform = "darwin",
 }
 
 describe("automatic-update preference gate", () => {
+	it("leaves updates disabled when the rebrand has no configured feed", async () => {
+		const f = fixture({ feed: "" });
+		f.run("setupAutoUpdater()");
+		await f.check(true);
+		assert.equal(f.state().status, "disabled");
+		assert.equal(f.updater.checks, 0);
+	});
+
 	it("explicit OFF skips automatic checks, but manual checks still run without reading the preference", async () => {
 		const f = fixture();
 		f.setSettings({ general: { autoUpdate: false } });
 		f.run("setupAutoUpdater()");
 		await f.check();
 		assert.equal(f.updater.checks, 0);
-		assert.deepEqual(f.settingsReads, ["/fixture/custom-user-data-dev/data/settings.json"]);
+		assert.deepEqual(f.settingsReads, [path.join("/fixture/custom-user-data-dev", "data", "settings.json")]);
 		await f.check(true);
 		assert.equal(f.updater.checks, 1);
 		assert.equal(f.settingsReads.length, 1);
@@ -373,7 +382,7 @@ describe("AppImage rename keeps the menu entry launching", () => {
 			const { entry } = dataHomeWithEntry(path.join(home, ".local", "share"));
 			const other = dataHomeWithEntry();
 			const before = readFileSync(other.entry, "utf8");
-			emitRename(relative ? path.relative(process.cwd(), other.dataHome) : undefined, home);
+			emitRename(relative ? path.relative(home, other.dataHome) : undefined, home);
 			assert.equal(readFileSync(entry, "utf8"), `[Desktop Entry]\nExec="${newPath}" %U\nTryExec=${newPath}\n`);
 			assert.equal(readFileSync(other.entry, "utf8"), before);
 		});

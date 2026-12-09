@@ -49,8 +49,13 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 		model?: { provider?: unknown; id?: unknown };
 		thinkingLevel?: unknown;
 		studyMode?: unknown;
+		interleave?: unknown;
 	};
 	const settings: ChatSettings = {};
+	if (raw.interleave !== undefined) {
+		if (typeof raw.interleave !== "boolean") return { ok: false, error: "interleave must be a boolean" };
+		settings.interleave = raw.interleave;
+	}
 	if (raw.studyMode !== undefined) {
 		if (!isStudyMode(raw.studyMode)) return { ok: false, error: "studyMode must be fast, balanced, or deep" };
 		settings.studyMode = raw.studyMode;

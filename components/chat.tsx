@@ -1,5 +1,7 @@
 "use client";
 
+import { SessionSubjectPill } from "@/components/subject-controls";
+
 import { createContext, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
@@ -317,7 +319,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 						return <PluginProblemSubmitted key={pi} data={part.data} snapshot={snapshot} chatId={chatId} />;
 					}
 					case "data-practice-thinking":
-						return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
+						return <div key={pi} id={messageAnchorId(m.id)}><ThinkingCard data={part.data as PracticeThinkingData} /></div>;
 					case "data-practice-next":
 						// The learner's move-on signal (owner round 16): a compact
 						// centered mono-caps line — chrome, the dismissal register.
@@ -371,6 +373,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 				    Rendered WITHOUT the Message wrapper — that is the bubble. */
 					<div
 				data-testid="user-message"
+				id={messageAnchorId(m.id)}
 				data-older-transcript-row={older ? "" : undefined}
 				/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
 				    no chat side — the user message is a full-width card-color
@@ -465,7 +468,9 @@ const TranscriptMessage = memo(function TranscriptMessage({
 								// transcript; answered ones render as graded records.
 								if (part.state === "output-available") {
 									return (
-										<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
+										<div key={pi} id={part.answerMessageId ? messageAnchorId(part.answerMessageId) : undefined}>
+											<AnsweredCard answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
+										</div>
 									);
 								}
 								return null;
@@ -527,6 +532,7 @@ export function Chat({
 	initiallyInFlight,
 	initiallyCompacting = false,
 	initialConfigured = false,
+	initialSubjectId = null,
 	kind = "teach",
 }: {
 	chatId: string;
@@ -551,6 +557,7 @@ export function Chat({
 	 *  it (BYOK, owner 2026-09-22). The server gate stays the truth; this
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
+	initialSubjectId?: string | null;
 }) {
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
@@ -638,8 +645,8 @@ export function Chat({
 	const revealHistory = useCallback(() => setWindowStart(0), []);
 	const revealMessage = useCallback((id: string) => {
 		const partId = sourceTextParts.get(id);
-		if (partId === undefined) return;
-		const index = messages.findIndex((message) => message.parts.some((part) => part.type === "text" && part.id === partId));
+		const index = messages.findIndex((message) => (message.role === "user" && message.id === id)
+			|| message.parts.some((part) => part.answerMessageId === id || (partId !== undefined && part.type === "text" && part.id === partId)));
 		if (index >= 0) setWindowStart((start) => Math.min(start, index));
 	}, [messages, sourceTextParts]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
@@ -2005,6 +2012,7 @@ export function Chat({
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 					</>
 					)}
+					{!renaming && <SessionSubjectPill chatId={chatId} initialSubjectId={initialSubjectId} />}
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}

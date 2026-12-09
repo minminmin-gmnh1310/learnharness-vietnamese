@@ -1,5 +1,5 @@
 import { NewSession } from "@/components/new-session";
-import { readSettingsRecord } from "@/src/server";
+import { readSettingsRecord, stores } from "@/src/server";
 import { slotsConfigured } from "@/src/core";
 
 export const dynamic = "force-dynamic";
@@ -18,13 +18,17 @@ export const dynamic = "force-dynamic";
 export default async function NewSessionPage({
 	searchParams,
 }: {
-	searchParams: Promise<{ mode?: string }>;
+	searchParams: Promise<{ mode?: string; subjectId?: string }>;
 }) {
-	const { mode } = await searchParams;
+	const { mode, subjectId } = await searchParams;
+	const subject = typeof subjectId === "string" ? stores.subjectStore.get(subjectId) : undefined;
 	return (
 		<NewSession
+			key={subject?.id}
 			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
 			mode={mode === "practice" ? "practice" : "teach"}
+			subjectId={subject?.id}
+			subjectName={subject?.name}
 		/>
 	);
 }

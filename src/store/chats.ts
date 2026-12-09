@@ -23,6 +23,7 @@ import { createFileCache } from "./file-cache.ts";
 
 const metadataCache = createFileCache<{
 	title: string;
+	subjectId: string | null;
 	summary: ChatSummary | null;
 	extractions: ExtractionRunUsage[] | undefined;
 } | null>();
@@ -41,7 +42,7 @@ function chatFile(id: string): string {
  *  phase, busy, pendingQuestion) is already announced by turn-started /
  *  turn-settled, which the sidebar refetches on. Silence here is law,
  *  not oversight. */
-function createChat(title: string, kind?: "practice", settings?: ChatSettings): ChatRecord {
+function createChat(title: string, kind?: "practice", settings?: ChatSettings, subjectId: string | null = null, mistakeIds?: readonly string[]): ChatRecord {
 	const now = new Date().toISOString();
 	const record: ChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
@@ -49,6 +50,8 @@ function createChat(title: string, kind?: "practice", settings?: ChatSettings): 
 		createdAt: now,
 		updatedAt: now,
 		messages: [],
+		subjectId,
+		...(kind === "practice" && mistakeIds?.length ? { mistakeIds: [...mistakeIds] } : {}),
 		...(settings === undefined ? {} : { settings }),
 		// Practice sessions carry the marker; teach stays ABSENT (absence
 		// reads as teach — pre-practice records never migrate).
@@ -88,7 +91,9 @@ function readChat(id: string, file: string): ChatRecord | null {
 		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
 		return null;
 	}
-	return parsed as ChatRecord;
+	const record = parsed as ChatRecord;
+	record.subjectId ??= null;
+	return record;
 }
 
 function chatMetadata(id: string) {
@@ -97,7 +102,7 @@ function chatMetadata(id: string) {
 	return metadataCache.read(file, () => {
 		const record = readChat(id, file);
 		if (!record) return null;
-		const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary } = record;
+		const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, mistakeIds: _mistakeIds, ...summary } = record;
 		let entry: ChatSummary | null;
 		try {
 			entry = {
@@ -112,7 +117,7 @@ function chatMetadata(id: string) {
 			console.error(`[chat ${id}] summary projection failed:`, err);
 			entry = null;
 		}
-		return { title: record.title, summary: entry, extractions };
+		return { title: record.title, subjectId: record.subjectId ?? null, summary: entry, extractions };
 	});
 }
 
@@ -185,13 +190,33 @@ function appendExtractionUsage(id: string, entry: ExtractionRunUsage): void {
 
 /** Persist the per-chat model/thinking settings — replace-whole (the
  * picker sends the complete object; absent = config defaults). */
-function saveSettings(id: string, settings: ChatSettings): void {
+function saveSettings(id: string, settings: ChatSettings | undefined, subjectId?: string | null): void {
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Like saveTree: a settings tweak is not conversation activity, so it
 	// deliberately does NOT bump updatedAt (sidebar order must not churn).
-	record.settings = settings;
+	const moved = subjectId !== undefined && record.subjectId !== subjectId;
+	if (settings !== undefined) record.settings = settings;
+	if (subjectId !== undefined) record.subjectId = subjectId;
 	writeChat(record);
+	if (moved) emit("chats-changed", {});
+}
+
+function unassignSubject(subjectId: string): number {
+	let changed = 0;
+	try {
+		if (!fs.existsSync(PATHS.chats)) return 0;
+		for (const file of fs.readdirSync(/* turbopackIgnore: true */ PATHS.chats, { withFileTypes: true })) {
+			if (!file.isFile() || !file.name.endsWith(".json")) continue;
+			const record = getChat(file.name.slice(0, -5));
+			if (record?.subjectId !== subjectId) continue;
+			writeChat({ ...record, subjectId: null });
+			changed++;
+		}
+		return changed;
+	} finally {
+		if (changed) emit("chats-changed", {});
+	}
 }
 
 /** Rename a session (the header's click-to-edit title, 2026-09-17). Like
@@ -254,18 +279,22 @@ export const chatStore = {
 	createChat,
 	getChat,
 	listChats,
-	getChatTitle: (id: string) => chatMetadata(id)?.title,
+	getChatSourceMetadata(id: string) {
+		const metadata = chatMetadata(id);
+		return metadata ? { title: metadata.title, subjectId: metadata.subjectId } : undefined;
+	},
 	getChatExtractions: (id: string) => structuredClone(chatMetadata(id)?.extractions),
 	saveMessages,
 	saveImageSnapshot,
 	saveTree,
 	saveSettings,
+	unassignSubject,
 	renameChat,
 	deleteChat,
 	appendTurnUsage,
 	appendExtractionUsage,
 	updateSideChats,
 } satisfies ChatStore & {
-	getChatTitle(id: string): string | undefined;
+	getChatSourceMetadata(id: string): { title: string; subjectId: string | null } | undefined;
 	getChatExtractions(id: string): ExtractionRunUsage[] | undefined;
 };

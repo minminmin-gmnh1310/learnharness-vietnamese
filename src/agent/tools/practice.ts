@@ -15,7 +15,13 @@
  */
 
 import { Type, type Static } from "typebox";
-import { practiceProblemInputSchema } from "../../core/practice-problems.ts";
+import { practicePedagogySchema, practiceProblemInputSchema } from "../../core/practice-problems.ts";
+import {
+	interleavesPractice, nextPracticeFormat, nextPracticeStage, practicePedagogyState, readPracticePedagogy,
+	recordPracticeConclusion, recordPracticePose, TRANSFER_LIMIT, type PracticePedagogyState,
+} from "../../core/practice-pedagogy.ts";
+import type { ChatSettings } from "../../core/contracts/chat.ts";
+import type { StudyMode } from "../../core/settings.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
 import { readTool } from "./read.ts";
@@ -35,7 +41,9 @@ import { healEncodedArguments, healToolRecord } from "./heal.ts";
 /** The record-reading context the gates need (the plan-tools idiom). */
 export interface PracticeToolContext {
 	chatId: string;
-	chatStore: { getChat(id: string): { messages: LhMessage[]; kind?: string } | null } & Partial<Pick<ChatStore, "saveImageSnapshot">>;
+	chatStore: { getChat(id: string): {
+		messages: LhMessage[]; kind?: string; settings?: ChatSettings; mistakeIds?: readonly string[];
+	} | null } & Partial<Pick<ChatStore, "saveImageSnapshot">>;
 	/** The WHOLE-graph node list, read fresh per pose (owner round 9 — the
 	 *  mastery-trace contract): targets validate against every proposition,
 	 *  not just the session's picks, so pickless sessions and future
@@ -61,20 +69,60 @@ export interface PracticeToolContext {
  *  this closure — the intra-turn truth the record cannot hold yet. */
 export interface PracticeGate {
 	problemActive: boolean;
+	pedagogy?: PracticePedagogyState;
 }
 
 /** Seed the turn's gate from the record (result-aware activeProblemOf —
  *  only a cleanly-posed problem counts). */
-export function createPracticeGate(ctx: PracticeToolContext): PracticeGate {
+export function createPracticeGate(ctx: PracticeToolContext, pedagogy?: PracticePedagogyState, studyMode?: StudyMode): PracticeGate {
 	const record = ctx.chatStore.getChat(ctx.chatId);
-	return { problemActive: record ? activeProblemOf(record.messages) !== null : false };
+	const settings = { ...record?.settings, studyMode: studyMode ?? record?.settings?.studyMode };
+	return {
+		problemActive: record ? activeProblemOf(record.messages) !== null : false,
+		pedagogy: pedagogy ?? practicePedagogyState(record?.messages ?? [], settings, record?.mistakeIds?.length),
+	};
 }
 
 // ─── problem: the pose ───────────────────────────────────────────────────────
 
-export const problemInputObject = practiceProblemInputSchema;
+export const problemInputObject = Type.Object({ ...practiceProblemInputSchema.properties, ...practicePedagogySchema.properties });
 
 export type ProblemInput = Static<typeof problemInputObject>;
+
+function pedagogyProblemError(state: PracticePedagogyState | undefined, input: ProblemInput): string | undefined {
+	if (!state) return;
+	const metadata = readPracticePedagogy(input);
+	const { patternTag, transferLevel, questionFormat } = metadata;
+	const limit = TRANSFER_LIMIT[state.mode];
+	if (transferLevel !== undefined && transferLevel > limit) return `The current study mode permits transferLevel 1–${limit}.`;
+	if (state.mode === "fast" && metadata.scaffoldLevel === 70) return "Fast practice uses scaffoldLevel 100, 30 or 0.";
+	const previousOnPattern = patternTag ? state.progress.get(patternTag) : undefined;
+	if (transferLevel !== undefined && transferLevel > 3 && previousOnPattern?.transferLevel === undefined) {
+		return "Establish the pattern with a Level 1–3 checkpoint before posing an advanced transfer problem.";
+	}
+	if (previousOnPattern && transferLevel !== undefined && previousOnPattern.transferLevel !== undefined) {
+		const next = nextPracticeStage(previousOnPattern, state.mode).transferLevel;
+		if (transferLevel > next) return `Earn the intermediate checkpoints for this pattern before proposing a level above ${next}.`;
+	}
+	if (!interleavesPractice(state, metadata)) return;
+	const previous = state.lastConcluded;
+	if ((previous?.patternTag || previous?.questionFormat || metadata.availablePatterns?.length) && (!patternTag || !questionFormat)) {
+		return "Supply both patternTag and questionFormat for the interleaved problem.";
+	}
+	if (patternTag && patternTag === previous?.patternTag) return "Choose a different pattern from the previous problem.";
+	const nextFormat = nextPracticeFormat(previous?.questionFormat);
+	if (nextFormat && questionFormat !== undefined && questionFormat !== nextFormat) return `Use the next questionFormat in rotation: ${nextFormat}.`;
+	if (patternTag) {
+		const flat = input.statement.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d")
+			.replace(/[^a-z0-9]+/g, " ");
+		const family = patternTag.split("_")[0]!;
+		const name = patternTag.replaceAll("_", " ");
+		const directCue = new RegExp(`\\b(?:use|using|apply|ap dung|su dung|dung) (?:the )?(?:(?:dinh ly|cong thuc|phuong phap) )?${family}\\b`);
+		if (` ${flat.trim()} `.includes(` ${name} `) || directCue.test(flat)) {
+			return "Keep the statement blind. Reveal the named method only after conclude.";
+		}
+	}
+}
 
 export function problemTool(
 	gate: PracticeGate,
@@ -116,7 +164,13 @@ export function problemTool(
 			return { ...(healed as Record<string, unknown>), target: normalized } as never;
 		},
 		execute: async (_toolCallId, input) => {
-			return admitPracticeProblem(gate, input, graphNodes) ?? problemResult();
+			if (gate.problemActive) return admitPracticeProblem(gate, input, graphNodes)!;
+			const error = pedagogyProblemError(gate.pedagogy, input);
+			if (error) return invalidInputResult("problem", [error]);
+			const refused = admitPracticeProblem(gate, input, graphNodes);
+			if (refused) return refused;
+			if (gate.pedagogy) recordPracticePose(gate.pedagogy, input);
+			return problemResult();
 		},
 	};
 }
@@ -182,11 +236,15 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 		parameters: concludeInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, concludeInputObject) as never,
 		executionMode: "sequential",
-		execute: async (_toolCallId, _input) => {
+		execute: async (_toolCallId, input) => {
 			if (!gate.problemActive) {
 				return invalidInputResult("conclude", ["no active problem to conclude — pose one first"]);
 			}
+			if (gate.pedagogy?.active?.scaffoldLevel === 0 && input.outcome === "solved" && input.rung != null) {
+				return invalidInputResult("conclude", ["This 0% checkpoint was assisted. Record solvedWithHints and retest before crediting an unaided solve."]);
+			}
 			gate.problemActive = false;
+			if (gate.pedagogy) recordPracticeConclusion(gate.pedagogy, input);
 			return concludeResult();
 		},
 	};

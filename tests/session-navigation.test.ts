@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	firstSourceTextParts, messageAnchorId, messageIdFromHash, propositionSessionHref, textPartMessageId,
+	firstSourceTextParts, messageAnchorId, messageIdFromHash, propositionSessionHref, sessionMessageHref, textPartMessageId,
 } from "../src/core/session-navigation.ts";
 import { projectView } from "../src/core/view.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -44,6 +44,18 @@ describe("proposition source-session links (owner, 2026-10-13)", () => {
 });
 
 describe("native message anchors survive assistant grouping", () => {
+	it("preserves the graded answer's ID on the rendered question part", () => {
+		const view = projectView([
+			teacher("question", [{ type: "toolCall", id: "quiz_call", name: "quiz", arguments: {} }]),
+			{ id: "learner_answer", role: "toolResult", toolCallId: "quiz_call", toolName: "quiz",
+				content: [], details: { kind: "quiz", correct: false }, isError: false, timestamp: 1 },
+			teacher("feedback", [{ type: "text", text: "Try a different formula." }]),
+		]);
+		const card = view[0]?.parts.find((part) => part.type === "tool-quiz");
+		assert.equal(card?.answerMessageId, "learner_answer");
+		assert.equal(sessionMessageHref("chat_1", card.answerMessageId), "/chat/chat_1#message-learner_answer");
+	});
+
 	it("anchors each native teacher message, not only the group's first ID", () => {
 		const messages = [
 			teacher("msg_a", [{ type: "text", text: "First passage." }]),

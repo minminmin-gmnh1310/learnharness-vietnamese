@@ -28,6 +28,10 @@ export interface ChatRecord {
 	createdAt: string;
 	updatedAt: string;
 	messages: LhMessage[];
+	/** An absent value in an older record reads as unassigned. */
+	subjectId?: string | null;
+	/** The learner's selected targets for a mistake drill. */
+	mistakeIds?: string[];
 	/** Session-local processed pictures; artifact records carry references only. */
 	imageSnapshots?: Record<string, ImageSnapshot>;
 	/** The session's kind; an absent field reads as teach. */
@@ -65,6 +69,8 @@ export const CURRENT_CHAT_VERSION = 2;
 export interface ChatSettings {
 	/** Pacing pinned to this session. Legacy sessions resolve to balanced. */
 	studyMode?: StudyMode;
+	/** Practice mixes patterns by default, including for older sessions. */
+	interleave?: boolean;
 	/** Explicit provider-qualified model coordinates from the host catalog. */
 	model?: { provider: string; id: string };
 	/** pi thinking level — must be in the chosen model's supported list
@@ -298,6 +304,7 @@ export interface PlanBlockData {
  * inferred from the saved record. */
 export interface ChatSummary {
 	id: string;
+	subjectId?: string | null;
 	title: string;
 	createdAt: string;
 	updatedAt: string;

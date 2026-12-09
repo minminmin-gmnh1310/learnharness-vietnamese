@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -55,6 +55,8 @@ export interface LhViewPart extends Record<string, unknown> {
 	/** Native location, retained across display grouping (client-only). */
 	sourceMessageId?: string;
 	sourceContentIndex?: number;
+	/** The persisted answer owns the deep link to its question card. */
+	answerMessageId?: string;
 	/** Must be selected before any generic tool renderer; never a raw trace. */
 	pluginQuestion?: Exclude<PluginQuestionAnnotationRead, { status: "absent" }>;
 	pluginProblem?: PluginProblemSnapshot;
@@ -144,7 +146,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// Output calls become text rather than tool parts, so read settled
 	// failures up front: a failed call must retain the normal error path.
 	const outputErrors = new Map<string, ToolResultMessage>();
+	const completedConclusions = new Set<string>();
 	for (const message of messages) {
+		if (message.role === "toolResult" && message.toolName === PRACTICE_CONCLUDE_TOOL && !message.isError) completedConclusions.add(message.toolCallId);
 		if (message.role === "toolResult" && message.toolName === SEND_TO_USER_TOOL && message.isError) {
 			outputErrors.set(message.toolCallId, message);
 		}
@@ -218,7 +222,12 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "toolResult") {
-			applyResultTo(findToolPart(m as LhMessage & ToolResultMessage), m as ToolResultMessage);
+			const result = m as LhMessage & ToolResultMessage;
+			const part = findToolPart(result);
+			applyResultTo(part, result);
+			if (part?.state === "output-available" && (QUESTION_TOOLS as readonly string[]).includes(result.toolName)) {
+				part.answerMessageId = result.id;
+			}
 			continue;
 		}
 
@@ -259,6 +268,10 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						continue;
 					}
 					const part = toolPartOf(block, live, streamingMessage);
+					if (block.name === PRACTICE_PROBLEM_TOOL) {
+						part.input = publicPracticePose(block.arguments);
+						if (part.rawInput) part.rawInput = publicPracticePose(part.rawInput);
+					}
 					const pluginProblem = pluginProblemForCall(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
 					if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
@@ -288,7 +301,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					// time — a record fold, enriched here so the card renders pure.
 					if (block.name === PRACTICE_CONCLUDE_TOOL) {
 						part.reveal = modelSolutionForConclude(messages, block.id);
-						part.problemInput = problemInputForConclude(messages, block.id);
+						const posed = problemInputForConclude(messages, block.id);
+						part.problemInput = !posed || completedConclusions.has(block.id) || part.state === "output-available"
+							? posed : publicPracticePose(posed);
 					}
 					rest.push(part);
 				}
@@ -321,6 +336,13 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	}
 
 	return out;
+}
+
+function publicPracticePose(input: unknown) {
+	if (!input || typeof input !== "object") return input;
+	const { patternTag: _pattern, questionFormat: _format, scaffoldLevel: _scaffold,
+		transferLevel: _transfer, availablePatterns: _patterns, ...pose } = input as Record<string, unknown>;
+	return pose;
 }
 
 /** The dock-owned tools: question tools (client-owned results — the dock

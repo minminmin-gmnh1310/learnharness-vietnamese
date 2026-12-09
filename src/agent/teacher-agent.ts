@@ -13,7 +13,9 @@ import {
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { effectivePromptSegments, studyModeSegment } from "./prompt-segments.ts";
+import { effectivePromptSegments, mistakePracticeSegment, pedagogySegment, practiceHistorySegment, studyModeSegment, subjectPromptSegment, type PracticeMistake } from "./prompt-segments.ts";
+import type { PracticePedagogyState } from "../core/practice-pedagogy.ts";
+import type { Subject } from "../core/contracts/subject.ts";
 import { DEFAULT_STUDY_MODE, type StudyMode } from "../core/settings.ts";
 import {
 	askUserQuestionTool,
@@ -93,9 +95,18 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
  *  tests/prompt-overrides.test.ts). Overrides are a static-file read
  *  through config paths, not request state — the store import carries no
  *  chat/job machinery. */
-export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, studyMode: StudyMode = DEFAULT_STUDY_MODE): string {
+export function composeInstructions(
+	kind: AgentKind,
+	switches?: Record<string, boolean>,
+	studyMode: StudyMode = DEFAULT_STUDY_MODE,
+	subject?: Subject | null,
+	mistakes?: readonly PracticeMistake[],
+	pedagogy?: PracticePedagogyState,
+): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
-	return [...segments.map((s) => (s.enabled ? s.overrideText! : s.sourceText)), studyModeSegment(kind, studyMode)]
+	return [...segments.map((s) => (s.enabled ? s.overrideText! : s.sourceText)), studyModeSegment(kind, studyMode),
+		pedagogySegment(kind, studyMode), subjectPromptSegment(subject),
+		...(kind === "practice" ? [mistakePracticeSegment(mistakes), practiceHistorySegment(pedagogy)] : [])]
 		.map((t) => t.trim())
 		.filter(Boolean)
 		.join("\n\n---\n\n");
@@ -157,6 +168,9 @@ export interface AgentBuildOptions {
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
 	studyMode?: StudyMode;
+	subject?: Subject | null;
+	mistakes?: readonly PracticeMistake[];
+	practicePedagogy?: PracticePedagogyState;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -328,8 +342,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
 	const studyMode = opts.studyMode ?? DEFAULT_STUDY_MODE;
-	const composedPrompt = opts.promptSwitches || studyMode !== DEFAULT_STUDY_MODE
-		? composeInstructions(kind, opts.promptSwitches, studyMode)
+	const composedPrompt = opts.promptSwitches || studyMode !== DEFAULT_STUDY_MODE || opts.subject || opts.mistakes?.length || opts.practicePedagogy
+		? composeInstructions(kind, opts.promptSwitches, studyMode, opts.subject, opts.mistakes, opts.practicePedagogy)
 		: composedInstructions[kind]!;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
@@ -517,10 +531,11 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
  * Practice uses ordinary final prose, not the explicit output tool.
  */
 export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOptions = {}) {
+	const gate = createPracticeGate(ctx, opts.practicePedagogy, opts.studyMode);
+	const options = { ...opts, studyMode: gate.pedagogy?.mode ?? opts.studyMode, practicePedagogy: gate.pedagogy };
 	// Explicit test registries bypass all builtin construction and contributions.
-	if (opts.tools !== undefined) return baseAgentOptions("practice", opts, Object.values(opts.tools));
-	const gate = createPracticeGate(ctx);
-	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, { gate, graphNodes: ctx.graphNodes });
+	if (opts.tools !== undefined) return baseAgentOptions("practice", options, Object.values(opts.tools));
+	return baseAgentOptions("practice", options, Object.values(practiceTools(ctx, gate)), undefined, { gate, graphNodes: ctx.graphNodes });
 }
 
 export type ProberAgent = ReturnType<typeof createProberAgent>;

@@ -68,6 +68,8 @@ import { graphSnapshots } from "./graph-snapshots";
 import { createPortal } from "react-dom";
 import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
 import { useSourceDirectory } from "@/components/source-directory";
+import { SubjectSelect } from "@/components/subject-controls";
+import { SUBJECT_MEMBERSHIP_CHANGED, useSubjects } from "@/components/subject-snapshot";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
@@ -146,14 +148,15 @@ export function isNodeVisible(node: Pick<GraphNode, "name" | "statement">, query
 	return node.name.toLowerCase().includes(q) || node.statement.toLowerCase().includes(q);
 }
 
-/** Search alone retains its existing behavior. With an active folder filter,
- * a junction can only draw if every endpoint survives the combined view. */
-export function graphVisibleIds(snapshot: Pick<GraphSnapshot, "nodes" | "impLinks">, query: string, folderVisibleIds: ReadonlySet<string> | null): Set<string> {
+/** Combined view filters also require every endpoint of a visible junction. */
+export function graphVisibleIds(snapshot: Pick<GraphSnapshot, "nodes" | "impLinks">, query: string,
+	folderVisibleIds: ReadonlySet<string> | null, subjectId: string | null = null): Set<string> {
 	const visible = new Set<string>();
 	for (const node of snapshot.nodes) {
-		if ((folderVisibleIds === null || folderVisibleIds.has(node.id)) && isNodeVisible(node, query)) visible.add(node.id);
+		if ((subjectId === null || node.subjectIds?.includes(subjectId))
+			&& (folderVisibleIds === null || folderVisibleIds.has(node.id)) && isNodeVisible(node, query)) visible.add(node.id);
 	}
-	if (folderVisibleIds !== null && query.trim()) {
+	if (subjectId !== null || (folderVisibleIds !== null && query.trim())) {
 		for (const { id, premises, conclusion } of snapshot.impLinks) {
 			if (!visible.has(conclusion) || !premises.every((premise) => visible.has(premise))) visible.delete(id);
 		}
@@ -1004,6 +1007,10 @@ export function GraphView({
 
 	// Search panel state: the query text + the settings section toggle.
 	const [query, setQuery] = useState("");
+	const subjects = useSubjects();
+	const [subjectSelection, setSubjectSelection] = useState<string | null>(null);
+	const subjectId = subjects.some(({ id }) => id === subjectSelection) ? subjectSelection : null;
+	const deferredSubjectId = useDeferredValue(subjectId);
 	// Surface-scoped Find: the chains overlay owns it while open.
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	// Render settings: SERVER-persisted (data/render-settings.json via
@@ -1093,15 +1100,20 @@ export function GraphView({
 		nodeSources: snapshot.nodeSessions,
 		impLinks: snapshot.impLinks,
 	}), [organization, snapshot, folderSelection, listedFolders]);
-	const filtering = query.trim() !== "" || folderVisibleIds !== null;
+	const filtering = query.trim() !== "" || folderVisibleIds !== null || deferredSubjectId !== null;
 	// The id set that survives the current search AND folder filter —
 	// consumed by the visibility feed and the "no matches" hint.
-	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds) : new Set<string>(),
-		[snapshot, query, folderVisibleIds]);
+	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds, deferredSubjectId) : new Set<string>(),
+		[snapshot, query, folderVisibleIds, deferredSubjectId]);
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
 	const [refreshTick, setRefreshTick] = useState(0);
+	useEffect(() => {
+		const refresh = () => setRefreshTick((tick) => tick + 1);
+		window.addEventListener(SUBJECT_MEMBERSHIP_CHANGED, refresh);
+		return () => window.removeEventListener(SUBJECT_MEMBERSHIP_CHANGED, refresh);
+	}, []);
 	// The chain table overlay (chains-overlay plan, 2026-09-29) —
 	// component-local: a browsing surface, not graph state.
 	const [chainsOpen, setChainsOpen] = useState(false);
@@ -1521,6 +1533,10 @@ export function GraphView({
 			selected={folderSelection} onChange={setFolderSelection} />,
 		folderFilterSlot,
 	) : null;
+	const subjectFilter = !isEmpty ? (
+		<SubjectSelect subjects={subjects} value={subjectId} onChange={setSubjectSelection}
+			label="Lọc Knowledge Graph theo môn học" emptyLabel="Tất cả môn học" />
+	) : null;
 
 	return (
 		<div className="relative h-full w-full">
@@ -1632,16 +1648,17 @@ export function GraphView({
 			    the settings/coverage dropdowns (owner report), still hoverable
 			    and clickable on top of them. The row is a stacking context, so
 			    its open dropdowns cover the number; clicks land on the panel. */}
-			<div className="relative z-20 flex min-w-0 items-start gap-2">
+			<div className="relative z-20 flex min-w-0 flex-wrap items-start justify-end gap-2">
 				{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
 				    Import Notes always — the empty graph's entry point; search +
 				    settings only when nodes exist, fading in on their mount. */}
 				{folderFilter}
+				{subjectFilter}
 				<GraphChromeRow
 					isEmpty={isEmpty}
 					query={query}
 					onQuery={setQuery}
-					noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
+					noMatch={snapshot !== null && visibleIds.size === 0 && (query.trim() !== "" || deferredSubjectId !== null)}
 					importing={importing}
 					importProgress={progress}
 					searchInputRef={searchInputRef}

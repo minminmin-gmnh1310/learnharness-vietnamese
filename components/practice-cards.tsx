@@ -2,7 +2,7 @@
 
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { StatusBadge } from "@/components/ui/status-badge";
-import type { ArtifactPartProps } from "@/src/core";
+import { readPracticePedagogy, type ArtifactPartProps } from "@/src/core";
 
 /**
  * The practice transcript cards (practice sessions, owner design
@@ -216,7 +216,9 @@ function MetadataPopover({
 	const miss = typeof concludeInput.missClass === "string" ? concludeInput.missClass : "";
 	const retest = typeof concludeInput.retest === "boolean" ? concludeInput.retest : undefined;
 	const outcome = typeof concludeInput.outcome === "string" ? concludeInput.outcome : "";
-	if (!mode && targets.length === 0 && !rung && !miss && retest === undefined) return null;
+	const { patternTag, questionFormat, scaffoldLevel, transferLevel } = readPracticePedagogy(problemInput);
+	if (!mode && targets.length === 0 && !rung && !miss && retest === undefined
+		&& !patternTag && !questionFormat && scaffoldLevel === undefined && transferLevel === undefined) return null;
 
 	return (
 		<div ref={rootRef} className="relative mt-3">
@@ -283,6 +285,10 @@ function MetadataPopover({
 						<dd className="font-mono">{miss || "none"}</dd>
 						<dt className="text-muted-foreground">Retest</dt>
 						<dd className="font-mono">{retest === undefined ? "—" : retest ? "yes" : "no"}</dd>
+						{patternTag && <><dt className="text-muted-foreground">Dạng bài</dt><dd className="font-mono">{patternTag}</dd></>}
+						{questionFormat && <><dt className="text-muted-foreground">Kiểu câu hỏi</dt><dd className="font-mono">{questionFormat}</dd></>}
+						{scaffoldLevel !== undefined && <><dt className="text-muted-foreground">Mức hỗ trợ</dt><dd className="font-mono">{scaffoldLevel}%</dd></>}
+						{transferLevel !== undefined && <><dt className="text-muted-foreground">Bậc vận dụng</dt><dd className="font-mono">{transferLevel}</dd></>}
 					</dl>
 					</div>,
 					interactions.getPortalContainer(triggerRef.current)!,

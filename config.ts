@@ -116,6 +116,8 @@ export const GRAPH_FORMAT_FILE = path.join(/* turbopackIgnore: true */ PATHS.gra
  * from birth, stamped from the strong slot.)
  */
 export const SETTINGS_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "settings.json");
+export const SUBJECTS_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "subjects.json");
+export const MISTAKES_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "mistakes.jsonl");
 
 /**
  * User prompt-override files (settings-storage wave, 2026-09-19): the

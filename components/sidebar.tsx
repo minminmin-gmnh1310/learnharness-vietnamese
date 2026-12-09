@@ -6,7 +6,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { DumbbellIcon, EllipsisIcon, FolderPlusIcon, NotebookPenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { useMistakes } from "@/components/mistakes-snapshot";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -17,7 +18,11 @@ import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { buildSessionTree, flattenSessionTree, folderDeletionScope, placementOf, type FolderDeletionScope, type SessionTreeNode } from "@/src/core";
+import { flattenSessionTree, folderDeletionScope, placementOf, type FolderDeletionScope, type SessionTreeNode } from "@/src/core";
+import { buildSubjectSessionGroups, SubjectSidebarSection } from "@/components/subject-sidebar";
+import { SubjectWorkspace } from "@/components/subject-workspace";
+import { SubjectSelect } from "@/components/subject-controls";
+import { assignSubject, subjectDraftHref, useSubjectAssignments, useSubjects } from "@/components/subject-snapshot";
 import { useSourceDirectory } from "@/components/source-directory";
 import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRail, sidebarRowBox, useOpenFolders, useSidebarDrop } from "@/components/sidebar-folders";
 import { useAppearance } from "@/components/settings/appearance";
@@ -418,6 +423,18 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
+function MistakesSidebarLink({ active }: { active: boolean }) {
+	const count = useMistakes().data?.counts.open;
+	return (
+		<Link href="/mistakes" aria-current={active ? "page" : undefined}
+			className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground">
+			<NotebookPenIcon className="size-3 shrink-0" aria-hidden="true" />
+			<span className="min-w-0 flex-1 truncate">Sổ lỗi</span>
+			{count !== undefined && <span aria-label={`${count} lỗi cần sửa`} className="rounded-full bg-muted/70 px-1.5 text-[10px] tabular-nums">{count}</span>}
+		</Link>
+	);
+}
+
 function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
@@ -445,6 +462,12 @@ function SessionsSidebar() {
 		});
 	};
 	const { open: openSettings } = useSettingsDialog();
+	const subjects = useSubjects();
+	const assignments = useSubjectAssignments();
+	const [subjectsOpen, setSubjectsOpen] = useState(true);
+	const [subjectWorkspace, setSubjectWorkspace] = useState<{ id?: string } | null>(null);
+	const [assignmentError, setAssignmentError] = useState("");
+	const startSubjectSession = (id: string) => router.push(subjectDraftHref(id));
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
@@ -481,14 +504,17 @@ function SessionsSidebar() {
 		}
 		setFolderOpen(id, !openFolders.has(id));
 	}, [searching, query, openFolders, setFolderOpen]);
-	const tree = useMemo(() => {
-		if (!chats) return null;
+	const { groups, unassigned: tree } = useMemo(() => {
 		const include = deferredKindFilter === "all" ? undefined : (c: ChatListItem) => (c.kind ?? "teach") === deferredKindFilter;
-		return buildSessionTree(chats, organization, { query, include });
-	}, [chats, deferredKindFilter, organization, query]);
-	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
+		return buildSubjectSessionGroups(chats ?? [], subjects, organization, { query, include }, assignments);
+	}, [chats, subjects, deferredKindFilter, organization, query, assignments]);
+	const isSubjectOpen = (id: string) => isFolderOpen(`subject:${id}`);
 	// The keyboard walk follows the visible session rows in tree order.
-	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
+	const shown = useMemo(() => {
+		if (!chats) return null;
+		const linked = subjectsOpen ? groups.flatMap(({ subject, tree }) => isFolderOpen(`subject:${subject.id}`) ? tree : []) : [];
+		return [...linked, ...flattenSessionTree(tree, isFolderOpen)].flatMap((r) => r.type === "session" ? [r.session] : []);
+	}, [chats, groups, tree, isFolderOpen, subjectsOpen]);
 
 	const refreshInFlightRef = useRef(false);
 	const refresh = useCallback(async () => {
@@ -596,15 +622,14 @@ function SessionsSidebar() {
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 
-	/* ── Wave 6 chunk A: context menu + inline rename + deletion ──
-	   Right-click a session row → MenuShell: the two management actions
-	   first (owner ruling), then — below a hairline — the extraction
-	   coverage block (owner-locked redesign 2026-09-24, order refined
-	   2026-09-24: Rename/Delete on top, the numbers + manual Extract
-	   affordance at the bottom). The anchor is the row that was
-	   right-clicked — assigned into a ref before the state flip so the
+	/* The session menu opens from the row or its action button. The
+	   session actions come above the extraction coverage block.
+	   The anchor is assigned into a ref before the state flip so the
 	   shell measures it on its first (hidden) pass. */
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
+	const contextChat = chats?.find((chat) => chat.id === ctxChatId);
+	const contextAssignment = ctxChatId ? assignments.get(ctxChatId) : undefined;
+	const contextSubjectId = contextAssignment ? contextAssignment.subjectId : contextChat?.subjectId;
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
@@ -763,13 +788,13 @@ function SessionsSidebar() {
 		setDeletingFolder({ id, name: folder.name, copy, scope });
 	};
 
-	const renderTree = (nodes: SessionTreeNode<ChatListItem>[], depth: number): React.ReactNode => nodes.map((node, index) => {
+	const renderTree = (nodes: SessionTreeNode<ChatListItem>[], depth: number, subjectSessions = false): React.ReactNode => nodes.map((node, index) => {
 		if (node.type === "session") {
 			const c = node.session;
 			const placedIn = organization ? placementOf(organization, c.id)?.folderId ?? null : null;
 			return (
-				<SourceDragRow key={c.id} kind="source" id={c.id} name={c.title} enabled={Boolean(organization) && renamingId !== c.id}
-					className="relative" style={{ marginLeft: sidebarRowBox(depth).marginLeft }} {...folderDrop.dropProps(placedIn)}>
+				<SourceDragRow key={c.id} kind="source" id={c.id} name={c.title} enabled={!subjectSessions && Boolean(organization) && renamingId !== c.id}
+					className="relative flex items-center" style={{ marginLeft: sidebarRowBox(depth).marginLeft }} {...(subjectSessions ? {} : folderDrop.dropProps(placedIn))}>
 					{renamingId === c.id ? (
 						<RenameRow
 							chat={c}
@@ -779,18 +804,26 @@ function SessionsSidebar() {
 							onCancel={() => setRenamingId(null)}
 						/>
 					) : (
-						<SessionRow
-							chat={c}
-							depth={depth}
-							compact={compactSessionList}
-							active={activePath === `/chat/${c.id}`}
-							kbdSelected={kbdId === c.id}
-							onOpen={() => {
-								setKbdIndex(null);
-								openSession(c.id);
-							}}
-							onContextMenu={(e) => openContext(e, c)}
-						/>
+						<>
+							<div className="min-w-0 flex-1">
+								<SessionRow
+									chat={c}
+									depth={depth}
+									compact={compactSessionList}
+									active={activePath === `/chat/${c.id}`}
+									kbdSelected={kbdId === c.id}
+									onOpen={() => {
+										setKbdIndex(null);
+										openSession(c.id);
+									}}
+									onContextMenu={(e) => openContext(e, c)}
+								/>
+							</div>
+							<button type="button" aria-label={`Thao tác phiên ${c.title}`} aria-haspopup="menu" onClick={(event) => openContext(event, c)}
+								className="mr-2 shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+								<EllipsisIcon aria-hidden className="size-3.5" />
+							</button>
+						</>
 					)}
 				</SourceDragRow>
 			);
@@ -903,6 +936,7 @@ function SessionsSidebar() {
 						<span className="min-w-0 truncate">Practice</span>
 						<span className="sr-only">create a new practice session</span>
 					</button>
+					<MistakesSidebarLink active={activePath === "/mistakes"} />
 				</PluginSidebarActions>
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
@@ -1019,18 +1053,22 @@ function SessionsSidebar() {
 				{/* The bar overlays the rows (owner polish round): rules and
 				    highlights run to the edge; it shows while scrolling/hovering. */}
 				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
-					{(creatingFolder?.parentId === null || (rows !== null && rows.length > 0)) && (
+					{assignmentError && <p role="alert" className="px-4 py-1 text-xs text-destructive">{assignmentError}</p>}
+					<SubjectSidebarSection groups={groups} open={subjectsOpen} onToggle={() => setSubjectsOpen(!subjectsOpen)}
+						isGroupOpen={isSubjectOpen} onToggleGroup={(id) => toggleFolder(`subject:${id}`)}
+						onCreate={() => setSubjectWorkspace({})} onManage={(id) => setSubjectWorkspace({ id })} onStart={startSubjectSession}
+						renderSessions={(nodes) => renderTree(nodes, 1, true)}>
 						<div data-testid="session-rows">
 							{creatingFolder?.parentId === null && (
 								<NewFolderRow depth={0} compact={compactSessionList} onDone={() => setCreatingFolder(null)}
 									onCreate={(name) => changeFolders({ action: "create-folder", name, parentId: null })} />
 							)}
-							{renderTree(tree ?? [], 0)}
+							{chats && renderTree(tree, 0)}
 						</div>
-					)}
-					{rows === null ? (
+					</SubjectSidebarSection>
+					{chats === null ? (
 						<div className="px-4 py-4 text-xs text-muted-foreground">Loading…</div>
-					) : rows.length === 0 && (
+					) : tree.length === 0 && !groups.some((group) => group.tree.length > 0) && (
 						<div className="px-4 py-4 text-xs text-muted-foreground">
 							{query.trim() ? "No sessions match." : "No sessions yet."}
 						</div>
@@ -1068,10 +1106,12 @@ function SessionsSidebar() {
 					</div>
 				</div>
 
-				{/* The context menu (wave 6 + the extraction-UX redesign): the
-				    coverage block above, then exactly two management actions
-				    (owner ruling — no more). MenuShell owns placement/focus/arrow
-				    cycling; the dismissal effect above owns the contract. */}
+				{subjectWorkspace && (!subjectWorkspace.id || subjects.some(({ id }) => id === subjectWorkspace.id)) && (
+					<SubjectWorkspace key={subjectWorkspace.id ?? "new"} subject={subjects.find(({ id }) => id === subjectWorkspace.id)}
+						onClose={() => setSubjectWorkspace(null)} onStart={startSubjectSession} />
+				)}
+
+				{/* MenuShell owns placement, focus and keyboard navigation. */}
 				{ctxChatId !== null && (
 					<MenuShell onClose={() => { setCtxChatId(null); return "closed"; }}
 						anchorRef={ctxAnchorRef}
@@ -1079,12 +1119,6 @@ function SessionsSidebar() {
 						preferredSide="down"
 						menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 					>
-						{/* The two management actions first, then the extraction block
-						    (owner refinement round, 2026-09-24): Rename/Delete stay at the
-						    top, the coverage numbers + Extract affordance sit below the
-						    hairline — the block is info + a stateful affordance, the
-						    actions above it. Fetched on menu open (the block mounts WITH
-						    the menu); 409 = benign. Renders nothing on a failed read. */}
 						<button
 							type="button"
 							data-testid="ctx-rename"
@@ -1096,6 +1130,23 @@ function SessionsSidebar() {
 						>
 							Rename
 						</button>
+						{contextChat && (subjects.length > 0 || contextSubjectId) && (
+							<label className="grid gap-1 px-2.5 py-1.5" onKeyDown={(event) => {
+								if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) event.stopPropagation();
+							}}>
+								Chuyển môn học
+								<SubjectSelect subjects={subjects} value={subjects.some(({ id }) => id === contextSubjectId) ? contextSubjectId ?? null : null}
+									label="Chuyển môn học" disabled={contextAssignment?.pending} onChange={(id) => {
+										setCtxChatId(null);
+										setAssignmentError("");
+										if (id) {
+											setSubjectsOpen(true);
+											if (!isSubjectOpen(id)) toggleFolder(`subject:${id}`);
+										}
+										void assignSubject(contextChat.id, id).catch(() => setAssignmentError("Không chuyển được môn học. Hãy thử lại."));
+									}} />
+							</label>
+						)}
 						{/* Export as Markdown (owner, release polish 2026-10-06): the
 					    session-markdown engine's user-facing debut — same-origin
 						    anchor download; the route's Content-Disposition names the

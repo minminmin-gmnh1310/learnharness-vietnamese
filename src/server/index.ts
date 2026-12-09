@@ -49,6 +49,8 @@ export { batchTranscriptionPost } from "./batch-stt.ts";
 export { customSttKeyGet, customSttKeyMutation, clearCustomSttKey } from "./custom-stt-key.ts";
 export { localSttStatusResponse, localSttDownloadResponse, localSttRemoveResponse, transcribeParakeet } from "./local-stt/http.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
+export { resolveSubjectAssignment, saveSubject } from "./subjects.ts";
+export { mistakeList, parseMistakePatch, resolveMistakeDrill } from "./mistakes.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";
 export * from "./dismissal-park.ts";

@@ -5,6 +5,8 @@ interface SessionCreation {
 	title: string;
 	kind?: "practice";
 	studyMode?: StudyMode;
+	subjectId?: string;
+	mistakeIds?: readonly string[];
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
 }
 

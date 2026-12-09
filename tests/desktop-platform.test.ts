@@ -1,8 +1,9 @@
 /** Platform window chrome + packaging policy, without launching Electron. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, it } from "node:test";
@@ -11,6 +12,22 @@ const require = createRequire(import.meta.url);
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
 const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
+
+it("resolves an unpacked Elnope build's data and browser profile from its sidecar", () => {
+	using deployment = mkdtempDisposableSync(join(tmpdir(), "lh-portable-profile-"));
+	const executable = join(deployment.path, "Elnope Harness.exe");
+	const marker = join(deployment.path, "elnope-portable.json");
+	const { readPortableProfile } = mainRequire("./portable-profile.cjs");
+	assert.equal(readPortableProfile(executable), null);
+	writeFileSync(marker, JSON.stringify({ root: "." }));
+	assert.deepEqual(readPortableProfile(executable), {
+		data: join(deployment.path, "data"),
+		profile: join(deployment.path, "profile"),
+		temp: join(deployment.path, "tmp"),
+	});
+	writeFileSync(marker, JSON.stringify({ root: "" }));
+	assert.throws(() => readPortableProfile(executable), /storage root/);
+});
 
 /** Decline the single-instance lock so normal boot never spawns a server.
  * Then call the REAL createWindow with a stub Electron API and inspect its
@@ -134,7 +151,7 @@ describe("desktop appearance boot and IPC", () => {
 		};
 		runInNewContext(mainSource, context, { filename: mainFile });
 		await runInNewContext("main()", context);
-		assert.equal(bootDirectory, "/fixture/server-data");
+		assert.equal(bootDirectory, resolve("/fixture/server-data"));
 		assert.equal(nativeTheme.themeSource, "light");
 		const win = windows[0]!;
 		assert.equal(win.options.backgroundColor, "#faf9f5");
@@ -157,7 +174,7 @@ describe("desktop appearance boot and IPC", () => {
 		await openFolder(trusted, "/fixture/ignored-renderer-path");
 		isDirectory = false;
 		await assert.rejects(openFolder(trusted), /Could not open/);
-		assert.deepEqual(opened, ["/fixture/server-data/plugins"]);
+		assert.deepEqual(opened, [resolve("/fixture/server-data", "plugins")]);
 	});
 });
 
@@ -285,6 +302,8 @@ describe("desktop packaging policy", () => {
 		assert.deepEqual(config.mac.target, [
 			{ target: "dmg", arch: ["arm64"] }, { target: "zip", arch: ["arm64"] },
 		]);
+		assert.equal(config.appId, "com.elnope.harness");
+		assert.equal(config.productName, "Elnope Harness");
 		assert.deepEqual(config.win.target, [{ target: "nsis", arch: ["x64"] }]);
 		assert.equal(config.win.signExecutable, false);
 		assert.equal(config.win.verifyUpdateCodeSignature, false);

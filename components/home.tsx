@@ -20,6 +20,8 @@ import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
 import { StudyModeSegments } from "@/components/study-mode-control";
+import { SubjectSelect, useNewSessionSubject } from "@/components/subject-controls";
+import { useSubjects } from "@/components/subject-snapshot";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { DEFAULT_STUDY_MODE, type StudyMode } from "@/src/core";
 import type { TurnUsage } from "@/src/core";
@@ -110,7 +112,8 @@ export function Home({
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
 	const [mode, setMode] = useState<"teach" | "practice">("teach");
-	const [studyMode, setStudyMode] = useState<StudyMode>();
+	const subjects = useSubjects();
+	const { subjectId, studyMode, setStudyMode, setSubjectId } = useNewSessionSubject(subjects, defaultStudyMode);
 	useSettingsSaved((section) => {
 		if (section === "general") router.refresh();
 	});
@@ -169,7 +172,8 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
-				studyMode: studyMode ?? defaultStudyMode,
+				studyMode,
+				subjectId,
 				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong));
@@ -336,7 +340,8 @@ export function Home({
 										</button>
 									))}
 								</div>
-								<StudyModeSegments value={studyMode ?? defaultStudyMode} onChange={setStudyMode} disabled={busy} />
+								<SubjectSelect subjects={subjects} value={subjectId ?? null} onChange={setSubjectId} disabled={busy} />
+								<StudyModeSegments value={studyMode} onChange={setStudyMode} disabled={busy} />
 							</div>
 						}
 					/>

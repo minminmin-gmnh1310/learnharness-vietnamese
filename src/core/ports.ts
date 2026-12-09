@@ -30,6 +30,9 @@ import type {
 	SideChatThread,
 	TurnUsage,
 	NotesSource,
+	Subject,
+	Mistake,
+	MistakePatch,
 } from "./contracts.ts";
 import type { UserSettings } from "./settings.ts";
 import type { Theme, ThemeFile } from "./themes.ts";
@@ -56,7 +59,7 @@ export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice", settings?: ChatSettings): ChatRecord;
+	createChat(title: string, kind?: "practice", settings?: ChatSettings, subjectId?: string | null, mistakeIds?: readonly string[]): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */
@@ -77,7 +80,9 @@ export interface ChatStore {
 	appendExtractionUsage(id: string, entry: ExtractionRunUsage): void;
 	/** Persist the per-chat model/thinking settings (the model control).
 	 *  Replace-whole: the picker sends the complete settings object. */
-	saveSettings(id: string, settings: ChatSettings): void;
+	saveSettings(id: string, settings: ChatSettings | undefined, subjectId?: string | null): void;
+	/** Clear subject membership while retaining every session record. */
+	unassignSubject(subjectId: string): number;
 	/** Rename a session (the header's click-to-edit title, 2026-09-17).
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
 	 * stays put, so sidebar order never churns on a rename. */
@@ -95,6 +100,22 @@ export interface ChatStore {
 	 *  side-chat service announces its own changes. Not conversation
 	 *  activity — updatedAt stays put. */
 	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null;
+}
+
+/** A scan result and its checkpoint commit together, including scans with no mistake. */
+export interface MistakeStore {
+	list(): Mistake[];
+	scanned(): ReadonlySet<string>;
+	recordScan(entries: readonly { fingerprint: string; mistake?: Mistake }[]): number;
+	update(id: string, patch: MistakePatch): Mistake | null;
+	delete(id: string): boolean;
+}
+
+export interface SubjectStore {
+	list(): Subject[];
+	get(id: string): Subject | null;
+	save(subject: Subject): void;
+	delete(id: string): boolean;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────

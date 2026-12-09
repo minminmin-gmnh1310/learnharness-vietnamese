@@ -1,0 +1,200 @@
+import React, { act } from "react";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
+import { MistakesScreen } from "../components/mistakes-screen.tsx";
+import { readOpeningPrompt } from "../components/opening-prompt.ts";
+import type { MistakeListItem, MistakesSnapshot, Subject } from "../src/core/index.ts";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+
+(globalThis as Record<string, unknown>).React = React;
+
+const now = "2026-01-01T00:00:00.000Z";
+const math: Subject = {
+	id: "math", name: "Giải tích", instructions: "", defaultStudyMode: "deep", sources: [], createdAt: now, updatedAt: now,
+};
+const physics: Subject = { ...math, id: "physics", name: "Vật lý" };
+const item: MistakeListItem = {
+	id: "derivative", sessionId: "chat_math", messageId: "answer_1", sessionTitle: "Ôn đạo hàm", subjectId: math.id,
+	question: "Tính đạo hàm của $x^2$.", userAnswer: "$x$", correctAnswer: "$2x$", coreGap: "Thiếu hệ số từ số mũ.",
+	rule: "Nhân với số mũ trước khi giảm bậc.", topic: "Lũy thừa", status: "open", repeatCount: 1,
+	errorType: "formula_error", verdict: "missed", createdAt: now, updatedAt: now,
+};
+const original: readonly MistakeListItem[] = [
+	item,
+	{ ...item, id: "integral", question: "Tính tích phân.", topic: "Tích phân", errorType: "concept_gap" },
+	{ ...item, id: "resolved", question: "Tính giới hạn.", status: "resolved", verdict: "partly_correct" },
+	{ ...item, id: "force", subjectId: physics.id, question: "Xác định lực.", topic: "Động lực học" },
+	{ ...item, id: "unassigned", subjectId: null, question: "Xác định số nguyên." },
+];
+
+async function fixture() {
+	const pushed: string[] = [];
+	const drills: unknown[] = [];
+	const requests: string[] = [];
+	const patches: unknown[] = [];
+	const deleted: string[] = [];
+	const router = { bfcacheId: "mistakes", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, replace() {}, async prefetch() {},
+		push(href: string) { pushed.push(href); } };
+	const rows = new Map(original.map((row) => [row.id, { ...row }]));
+	const snapshot = (): MistakesSnapshot => {
+		const mistakes = [...rows.values()];
+		const open = mistakes.filter((row) => row.status === "open");
+		return { mistakes, counts: { open: open.length, resolved: mistakes.length - open.length, openBySubject: {
+			[math.id]: open.filter(({ subjectId }) => subjectId === math.id).length,
+			[physics.id]: open.filter(({ subjectId }) => subjectId === physics.id).length,
+		} } };
+	};
+	let finishScan: ((value: Response) => void) | undefined;
+	const mounted = await mountPluginChrome({ activate() {} },
+		<AppRouterContext.Provider value={router}><MistakesScreen initialConfigured /></AppRouterContext.Provider>, {
+			pathname: "/mistakes",
+			prepareDom() {
+				const saved = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+				const entries = new Map<string, string>();
+				Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+					getItem: (key: string) => entries.get(key),
+					setItem: (key: string, value: string) => entries.set(key, value),
+					removeItem: (key: string) => entries.delete(key),
+				} });
+				return () => {
+					if (saved) Object.defineProperty(globalThis, "sessionStorage", saved);
+					else Reflect.deleteProperty(globalThis, "sessionStorage");
+				};
+			},
+			fetch: async (input, init) => {
+				const url = String(input);
+				requests.push(url);
+				if (url === "/api/subjects") return Response.json({ subjects: [math, physics] });
+				if (url === "/api/mistakes") return Response.json(snapshot());
+				if (url === "/api/mistakes/scan") return new Promise<Response>((resolve) => { finishScan = resolve; });
+				if (url === "/api/chats" && init?.method === "POST") {
+					drills.push(JSON.parse(String(init.body)));
+					return Response.json({ id: `drill_${drills.length}` });
+				}
+				if (url.startsWith("/api/mistakes/") && init?.method === "PATCH") {
+					const row = rows.get(url.split("/").at(-1)!)!;
+					const patch = JSON.parse(String(init.body));
+					patches.push(patch);
+					Object.assign(row, patch);
+					return Response.json({ mistake: row });
+				}
+				if (url.startsWith("/api/mistakes/") && init?.method === "DELETE") {
+					const id = url.split("/").at(-1)!;
+					deleted.push(id);
+					rows.delete(id);
+					return Response.json({ ok: true });
+				}
+				return new Response(null, { status: 404 });
+			},
+		});
+	return {
+		...mounted, pushed, drills, patches, requests, deleted,
+		completeScan(created: number) {
+			assert.ok(finishScan);
+			finishScan(Response.json({ created }));
+		},
+	};
+}
+
+const cards = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid="mistake-card"]'));
+const button = (label: string, container: ParentNode = document) => {
+	const result = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+		.find((el) => el.textContent?.trim() === label || el.getAttribute("aria-label") === label);
+	assert.ok(result, `Missing button: ${label}`);
+	return result;
+};
+
+test("subject and workflow filters use the loaded snapshot and show counts for the selected scope", async () => {
+	const f = await fixture();
+	try {
+		assert.equal(cards().length, 4);
+		const reads = f.requests.filter((url) => url === "/api/mistakes").length;
+		await f.click(button("Giải tích(2)"));
+		assert.equal(cards().length, 2);
+		assert.equal(button("Cần sửa (2)").getAttribute("aria-pressed"), "true");
+		await f.click(button("Đã khắc phục (1)"));
+		assert.match(cards()[0]!.textContent ?? "", /Tính giới hạn/);
+		assert.equal(cards().length, 1);
+		await f.click(button("Chưa phân môn(1)"));
+		await f.click(button("Cần sửa (1)"));
+		assert.match(cards()[0]!.textContent ?? "", /Xác định số nguyên/);
+		assert.equal(cards().length, 1);
+		assert.equal(f.requests.filter((url) => url === "/api/mistakes").length, reads);
+	} finally { await f.close(); }
+});
+
+test("an expanded card renders three Markdown blocks, a source link and a working status action", async () => {
+	const f = await fixture();
+	try {
+		const card = cards()[0]!;
+		assert.equal(card.querySelectorAll('[data-testid="mistake-detail-block"]').length, 0);
+		await f.click(button("Xem chi tiết lỗi", card));
+		const blocks = Array.from(card.querySelectorAll('[data-testid="mistake-detail-block"]'));
+		assert.equal(blocks.length, 3);
+		assert.match(blocks[0]!.textContent ?? "", /Bạn trả lời.*Đáp án chuẩn/s);
+		assert.match(blocks[1]!.textContent ?? "", /Điểm hổng cốt lõi.*Thiếu hệ số/s);
+		assert.match(blocks[2]!.textContent ?? "", /Quy tắc nhớ nhanh.*Nhân với số mũ/s);
+		assert.ok(card.querySelector(".katex"));
+		assert.equal(card.querySelector('a[aria-label="Mở phiên gốc: Ôn đạo hàm"]')?.getAttribute("href"), "/chat/chat_math#message-answer_1");
+		await f.click(button("Đánh dấu đã nắm", card));
+		assert.deepEqual(f.patches, [{ status: "resolved" }]);
+		await f.click(button("Đã khắc phục (2)"));
+		assert.equal(cards().length, 2);
+		const moved = cards().find((row) => row.textContent?.includes("Tính đạo hàm"))!;
+		await f.click(button("Xem chi tiết lỗi", moved));
+		assert.ok(button("Mở lại", moved));
+	} finally { await f.close(); }
+});
+
+test("single and bulk actions hand off fast Practice with exactly the selected mistake IDs", async () => {
+	const f = await fixture();
+	try {
+		await f.click(button("Giải tích(2)"));
+		const card = cards()[0]!;
+		await f.click(button("Xem chi tiết lỗi", card));
+		await f.click(button("Luyện lại lỗi này", card));
+		assert.deepEqual(f.drills[0], { title: "Luyện lại lỗi: Lũy thừa", kind: "practice", studyMode: "fast", mistakeIds: ["derivative"] });
+		assert.equal(readOpeningPrompt("drill_1"), "Luyện lại lỗi: Lũy thừa");
+
+		const error = document.querySelector<HTMLSelectElement>('select[aria-label="Dạng lỗi"]')!;
+		await act(async () => {
+			Array.from(error.options).find((option) => option.value === "formula_error")!.selected = true;
+			error.dispatchEvent(new window.Event("change", { bubbles: true }));
+		});
+		assert.equal(cards().length, 1);
+		await f.click(button("Ôn dồn lỗi môn này (2)"));
+		assert.deepEqual(f.drills[1], { title: "Ôn dồn lỗi: Giải tích", kind: "practice", studyMode: "fast", mistakeIds: ["derivative", "integral"], subjectId: "math" });
+		assert.equal(readOpeningPrompt("drill_2"), "Ôn dồn lỗi: Giải tích");
+		assert.deepEqual(f.pushed, ["/chat/drill_1", "/chat/drill_2"]);
+	} finally { await f.close(); }
+});
+
+test("old-session scan shows progress without blocking filters, then announces the result", async () => {
+	const f = await fixture();
+	try {
+		await f.click(button("Quét phiên cũ"));
+		assert.match(document.querySelector('[role="status"]')?.textContent ?? "", /Đang quét/);
+		await f.click(button("Vật lý(1)"));
+		assert.equal(cards().length, 1);
+		await act(async () => { f.completeScan(3); });
+		assert.match(document.querySelector('[role="status"]')?.textContent ?? "", /Đã thêm 3 lỗi mới/);
+		assert.equal(f.requests.filter((url) => url === "/api/mistakes/scan").length, 1);
+	} finally { await f.close(); }
+});
+
+test("deleting a mistake requires confirmation and refreshes the visible count", async () => {
+	const f = await fixture();
+	try {
+		const card = cards()[0]!;
+		await f.click(button("Xem chi tiết lỗi", card));
+		await f.click(button("Xóa lỗi", card));
+		assert.deepEqual(f.deleted, []);
+		const dialog = document.querySelector('[role="dialog"][aria-label="Xóa lỗi"]');
+		assert.ok(dialog);
+		await f.click(button("Xóa lỗi", dialog));
+		assert.deepEqual(f.deleted, ["derivative"]);
+		assert.equal(cards().length, 3);
+		assert.ok(button("Cần sửa (3)"));
+	} finally { await f.close(); }
+});

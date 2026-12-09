@@ -28,7 +28,7 @@ import {
 import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
 import { handleChatInput, handleChatRequest } from "../src/server/chat-handler.ts";
-import { effectiveSettings } from "../src/server/stores.ts";
+import { effectiveSettings, stores } from "../src/server/stores.ts";
 import { isTurnRunning } from "../src/server/turn-liveness.ts";
 import { deliverJobResult, registerLiveAgent, setTurnRunner, steerLiveChat, unregisterLiveAgent } from "../src/server/jobs.ts";
 import { SessionModel } from "../components/session-core.ts";
@@ -276,6 +276,37 @@ after(() => {
 });
 
 describe("teacher chat flow (scripted model)", () => {
+	it("refreshes subject instructions for the next turn without changing the lesson phase", async () => {
+		const chat = createConfiguredChat("Subject context");
+		createdChats.push(chat.id);
+		const timestamp = new Date().toISOString();
+		const subject = { id: `sub_${chat.id}`, name: "Calculus", instructions: "Start with intuition.",
+			defaultStudyMode: "balanced" as const, sources: [], createdAt: timestamp, updatedAt: timestamp };
+		stores.subjectStore.save(subject);
+		try {
+			chatStore.saveSettings(chat.id, undefined, subject.id);
+			const prompts: string[] = [];
+			const { engine } = scriptedTeacher(() => [
+				() => fauxAssistantMessage([fauxText("First response.")]),
+				() => fauxAssistantMessage([fauxText("Second response.")]),
+			]);
+			const factory: NonNullable<Parameters<typeof handleChatRequest>[1]> = (opts) => {
+				assert.equal(opts.teaching, false);
+				const agent = createTeacherAgent(undefined, { ...opts, engine });
+				prompts.push(agent.state.systemPrompt);
+				return agent;
+			};
+			await drainTurn(post(chat.id, { type: "text", text: "Review derivatives" }), factory);
+			stores.subjectStore.save({ ...subject, instructions: "Prioritize exam traps." });
+			await drainTurn(post(chat.id, { type: "text", text: "Review one more idea" }), factory);
+			assert.match(prompts[0]!, /Subject Project Context[\s\S]*Start with intuition/);
+			assert.match(prompts[1]!, /Subject Project Context[\s\S]*Prioritize exam traps/);
+			assert.doesNotMatch(prompts[1]!, /Start with intuition/);
+		} finally {
+			stores.subjectStore.delete(subject.id);
+		}
+	});
+
 	it("reads a persisted study mode change before building the next turn", async () => {
 		const chat = createConfiguredChat("Study mode test");
 		createdChats.push(chat.id);

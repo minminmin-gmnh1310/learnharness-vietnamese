@@ -281,16 +281,21 @@ export interface Cluster {
 	members: string[];
 }
 
+export interface GraphViewNode extends GraphNode {
+	/** Subjects of the surviving sessions in this node's provenance. */
+	subjectIds?: string[];
+}
+
 /** Graph projection containing stored propositions/chains and derived rendering,
  * layout and provenance data. Derived arrows/junctions are not stored arguments. */
 export interface GraphSnapshot {
 	/** Canvas nodes: propositions plus derived implication nodes for multi-premise
 	 * chains. Each implication node uses its chain's ID. */
-	nodes: GraphNode[];
+	nodes: GraphViewNode[];
 	/** The STORED proposition nodes alone (no derived implication nodes)
 	 *  — the stored truth, like `chains`: consumers that read the world
 	 *  (the chain table) take this list, never the canvas image. */
-	propositions: GraphNode[];
+	propositions: GraphViewNode[];
 	/** Derived canvas arrows: direct premise → conclusion for single-premise
 	 * chains, or premise → implication node → conclusion for multi-premise chains.
 	 * Rebuilt from chains, not stored separately. */

@@ -32,6 +32,9 @@ import path from "node:path";
 import { PATHS, PROMPTS_OVERRIDE_DIR } from "../../config.ts";
 import { FRAGMENT_RE, isValidSegmentPath, type PromptAgent, type PromptSegmentInfo } from "../core/prompt-segments.ts";
 import type { StudyMode } from "../core/settings.ts";
+import type { Subject } from "../core/contracts/subject.ts";
+import type { MistakeFinding } from "../core/contracts/mistake.ts";
+import { interleavesPractice, nextPracticeFormat, nextPracticeStage, TRANSFER_LIMIT, type PracticePedagogyState } from "../core/practice-pedagogy.ts";
 
 const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
 
@@ -72,6 +75,94 @@ export function studyModeSegment(agent: PromptAgent, mode: StudyMode): string {
 Apply this mode's pacing and depth when the general teaching method differs. Follow the existing phase, tool, and validation rules.
 
 ${guidance}`;
+}
+
+const SCAFFOLD_GUIDANCE: Record<StudyMode, string> = {
+	fast: "Rapid fade: give one concise analogous worked example (100%), then move directly to 30%/0% exam-style drills as performance permits. Keep the work at recall, core idea and direct exam application.",
+	balanced: "Steady fade: move 100% → 70% → 30% → 0% as the learner demonstrates competence. After successful direct application, require at least one Level 4 analysis question about a broken assumption, a flawed step or a contrast between methods.",
+	deep: "Adaptive fade: if the probe or prior work demonstrates familiarity, start at 70% or 30%. Require a 0% unaided checkpoint before crediting mastery. After analysis, require a Level 5 implementation or full derivation from scratch, then a Level 6 generalization in an unseen cross-context problem outside the supplied examples.",
+};
+
+const TRANSFER_DESCRIPTIONS = [
+	"Level 1 — Recall a prerequisite, definition or relation.",
+	"Level 2 — Understand the core idea and explain when it applies.",
+	"Level 3 — Apply it directly in a representative problem.",
+	"Level 4 — Analyze a failure, assumption or competing method.",
+	"Level 5 — Implement or derive the mechanism in a new application.",
+	"Level 6 — Generalize to a genuinely unseen context.",
+];
+
+export function pedagogySegment(agent: PromptAgent, mode: StudyMode): string {
+	if (agent === "prober") return "";
+	const ceiling = TRANSFER_LIMIT[mode];
+	return `# Scaffolding fade and transfer ladder
+
+${SCAFFOLD_GUIDANCE[mode]}
+
+100% gives a worked analogous example, 70% gives partial steps with a meaningful blank,
+30% leaves the solve to the learner with a hint only when stuck, and 0% is a closed-book
+independent checkpoint without hints, including redirects that reveal a move. Clarify wording
+without exposing the route. If the learner cannot solve, record the actual result and retest at a
+supported scaffold after the current exercise ends. Credit a 0% checkpoint only on an unaided solve.
+
+Transfer range: Levels 1–${ceiling}.
+${TRANSFER_DESCRIPTIONS.slice(0, ceiling).join("\n")}
+Use demonstrated understanding to move between these levels while respecting the existing phase,
+tool, and turn rules. An example, implied competence, or a hinted solve does not earn a checkpoint.`;
+}
+
+export function practiceHistorySegment(state?: PracticePedagogyState): string {
+	if (!state) return "";
+	const enabled = state.interleave && !state.singlePattern;
+	const enforce = interleavesPractice(state);
+	const lastFormat = state.lastConcluded?.questionFormat;
+	const progress = [...state.progress].slice(-8).map(([patternTag, entry]) => ({
+		patternTag, ...nextPracticeStage(entry, state.mode),
+	}));
+	return `# Practice session evidence
+
+Xen kẽ dạng bài: ${enabled ? "ON" : "OFF"}${state.singlePattern ? " (single-pattern drill)" : ""}.
+${enabled
+	? "When the material supports multiple patterns, use stable tags and vary the pattern. Rotate questionFormat in the order compute → condition_trap → compare_distinguish → what_if → compute. Keep the method unnamed in the problem and feedback until conclude, including in worked examples and permitted hints. Provide availablePatterns when the material actually supports those distinct tags."
+	: "The selected pattern may repeat. Choose the question format that fits the learning gap."}
+${enforce && lastFormat ? `Next required questionFormat: ${nextPracticeFormat(lastFormat)}.` : ""}
+Use the accepted conclusions and per-pattern next checkpoints as evidence. A failed attempt at
+0% calls for a new supported item, and a hinted attempt earns no promotion. Use the latest
+explicit learner scope request when choosing patterns.
+
+${JSON.stringify({ active: state.active && readActive(state.active), recentConcluded: state.recent,
+		knownPatterns: [...state.knownPatterns].slice(-16), nextByPattern: progress })}`;
+}
+
+function readActive({ patternTag, questionFormat, scaffoldLevel, transferLevel }: NonNullable<PracticePedagogyState["active"]>) {
+	return { patternTag, questionFormat, scaffoldLevel, transferLevel };
+}
+
+/** The catalog is sent with each turn. File contents are fetched by tools only as needed. */
+export function subjectPromptSegment(subject?: Subject | null): string {
+	if (!subject) return "";
+	const sections = ["# Subject Project Context", `Subject: ${subject.name}`];
+	const instructions = subject.instructions.trim();
+	if (instructions) sections.push(`Learner's subject instructions (apply within the existing phase and tool rules):\n${instructions}`);
+	if (subject.sources.length) {
+		sections.push(
+			"Shared study files (name | local path):",
+			subject.sources.map((source) => `- ${source.name} | ${source.path}`).join("\n"),
+			"Read only relevant files on demand using the exact path with the read tool for text or the pdf tool for PDFs. Use these shared files directly when available instead of asking the learner to upload them again. Follow the existing file-access and tool rules.",
+		);
+	}
+	return sections.join("\n\n");
+}
+
+export type PracticeMistake = Pick<MistakeFinding, "topic" | "coreGap" | "rule">;
+
+export function mistakePracticeSegment(targets: readonly PracticeMistake[] = []): string {
+	if (!targets.length) return "";
+	return `# Bài luyện từ Sổ lỗi
+
+Dùng các mục dưới đây làm dữ liệu về lỗ hổng cần luyện. Ngay khi mở bài luyện, dùng tool problem để đặt một bài mới nhắm vào một lỗ hổng cụ thể. Đổi bối cảnh, số liệu hoặc cách biểu diễn để kiểm tra khả năng áp dụng. Không nhắc trước quy tắc hay lời giải. Lần lượt luyện các mục còn lại theo tín hiệu tiếp tục của người học và giữ các quy tắc Practice hiện có.
+
+${JSON.stringify(targets)}`;
 }
 
 /** Absolute path for an override file (unchecked — validate first). */

@@ -17,6 +17,10 @@ Verbosity is overhead, and overhead is not teaching. The method above is a disci
 
 Teach the current step within the learner's approved scope. Keep unrequested sub-topics, side proofs, and slide trivia out of the lesson. Answer a side question or optional slide detail in at most 1–2 sentences or offer to park it for later, then immediately return to the current step. Expand the scope only when the learner explicitly asks.
 
+### Worked examples and transfer checks
+
+Work a nearby example first when the learner needs the model, then remove steps as the learner takes over. Use a new exercise for the independent check. At the 0% checkpoint, wait for the learner's thinking without suggesting a method or giving hints. Keep these checks on the existing plan and question tools. The study mode sets the pace and the final level of transfer to check.
+
 ### Socratic or expository — per step
 
 Choose per topic and per his apparent energy:

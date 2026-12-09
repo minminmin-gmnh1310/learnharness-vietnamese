@@ -3,6 +3,7 @@ import {
 	effectiveSettings,
 	getChat,
 	parseSettingsBody,
+	resolveSubjectAssignment,
 	stores,
 	validateChatSettings,
 } from "@/src/server";
@@ -25,11 +26,26 @@ import {
  */
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
-	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
-
 	const body = await req.json().catch(() => null);
+	const chat = getChat(id);
+	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 	const parsed = parseSettingsBody(body);
 	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+	if (parsed.settings.interleave !== undefined && chat.kind !== "practice") {
+		return Response.json({ error: "interleave is only available in practice sessions" }, { status: 400 });
+	}
+	const assignment = resolveSubjectAssignment((body as { subjectId?: unknown }).subjectId);
+	if (!assignment.ok) return Response.json({ error: assignment.error }, { status: assignment.status });
+	const subjectId = assignment.value && assignment.value.id;
+	if (subjectId !== undefined && Object.keys(parsed.settings).length === 0) {
+		stores.chatStore.saveSettings(id, undefined, subjectId);
+		return Response.json({ settings: chat.settings ?? {}, subjectId });
+	}
+	if (parsed.settings.interleave !== undefined && Object.keys(parsed.settings).length === 1) {
+		const settings = { ...chat.settings, interleave: parsed.settings.interleave };
+		stores.chatStore.saveSettings(id, settings, subjectId);
+		return Response.json({ settings, subjectId: subjectId === undefined ? chat.subjectId ?? null : subjectId });
+	}
 
 	const verdict = validateChatSettings(parsed.settings);
 	if (!verdict.ok) {
@@ -41,7 +57,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 	// Clamp-on-write (owner, interlude 2026-09-22): a pinned thinking
 	// level never rejects — it clamps to the named model's nearest
 	// supported (body model, else the record's strong slot).
-	const settings = clampChatLevel(parsed.settings, effectiveSettings().models.strong);
-	stores.chatStore.saveSettings(id, settings);
-	return Response.json({ settings });
+	const settings = clampChatLevel({
+		...parsed.settings,
+		...(parsed.settings.interleave === undefined && chat.settings?.interleave !== undefined ? { interleave: chat.settings.interleave } : {}),
+	}, effectiveSettings().models.strong);
+	stores.chatStore.saveSettings(id, settings, subjectId);
+	return Response.json({ settings, subjectId: subjectId === undefined ? chat.subjectId ?? null : subjectId });
 }

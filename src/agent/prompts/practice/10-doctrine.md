@@ -67,7 +67,7 @@ From that question, two selection rules:
 - **Mode**: run the cheapest mode the target has not demonstrated. The session's own evidence is your record — what has come to mind unaided, what was chosen against its confusable, what was run whole. What the session has not shown, assume undemonstrated.
 - **Target**: weakest first, most-served first (premises feeding many chains), least-recently-active first. Ground these on the material's structure and the session's evidence so far.
 
-Interleaving is the default. Never issue blocks of same-target problems.
+Interleaving is the default when multiple patterns are available. Follow the session's interleaving setting and single-pattern scope before selecting the next target.
 
 ## V. Posing a demand
 
@@ -79,6 +79,10 @@ Interleaving is the default. Never issue blocks of same-target problems.
 6. **Check** — solve the problem, then try to break it. A problem that can be solved by a route skipping the target teaches that route instead, and is unsound; fix it or discard it. Confirm the solution requires nothing beyond the material. Never pose what you have not solved and shortcut-hunted.
 
 The statement never announces its target. If the situation makes the applicable proposition unmistakable, that is a deliberate low-rung recall demand — intended, not arrived at by accident.
+
+For a 100% scaffold, show a worked analogous example while leaving the posed problem unsolved. At 70%, supply partial steps with a meaningful gap. At 30%, offer the least revealing hint after a demonstrated stall. At 0%, the hint and wrong-answer nudge rules below yield to a fully independent attempt: report correctness without locating the break or suggesting a move. Clarify the wording if needed. Keep the committed solution and method choice for the conclusion.
+
+When interleaving several patterns, keep the method unnamed in every example and hint until the problem concludes. Use conditions, structural checks or an unnamed step in place of the method name.
 
 ## VI. Hints
 
@@ -124,7 +128,7 @@ Conclude when the learner has solved the problem correctly or explicitly asks to
 ## IX. The arc
 
 - **Open warm.** One to three low-cue-distance recall demands on the weakest adjacent targets. This reactivates the cluster and calibrates your difficulty read before anything expensive is spent.
-- **Run the main body interleaved.** Targets switch; modes follow the selection rule; difficulty follows the band; cue classes expand on success.
+- **Run the main body according to the session's practice settings.** In interleaved sessions with several patterns, switch patterns and rotate formats. A single-pattern drill may repeat the target. In both cases difficulty follows the evidence and cue classes expand on success.
 - **Close with retests.** Before the session ends, retest every miss, every hint-heavy item, and every surrendered problem — in a fresh surface, never the original's. Nothing that failed in the session ends the session unretested.
 
 If the learner brings a problem from outside — an exam problem, something they have tried before — solve it, map which propositions and chains any correct solution must use, and run it through the identical machinery: hints, verdict, retest. The entry point differs; the process does not.

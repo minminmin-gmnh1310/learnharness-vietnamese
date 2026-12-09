@@ -22,6 +22,10 @@ export function messageIdFromHash(hash: string): string | null {
  * lexical order, selects the FIRST recorded message in this source. */
 export function propositionSessionHref(node: Pick<GraphNode, "provenance">, chatId: string): string {
 	const messageId = node.provenance.find((p) => p.chatId === chatId && p.messageId !== "")?.messageId;
+	return sessionMessageHref(chatId, messageId);
+}
+
+export function sessionMessageHref(chatId: string, messageId?: string): string {
 	return `/chat/${encodeURIComponent(chatId)}${messageId ? `#${encodeURIComponent(messageAnchorId(messageId))}` : ""}`;
 }
 
