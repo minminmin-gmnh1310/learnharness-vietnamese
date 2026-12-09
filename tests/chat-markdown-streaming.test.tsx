@@ -2,12 +2,27 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { parseHTML } from "linkedom";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
 import { readSourceText, sourceElements } from "../components/selection-text.ts";
 import type { LhMessage } from "../src/core/index.ts";
 import { messageAnchorId, newUserMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+
+const pathname = "/chat/one";
+
+function prepareTranscriptDom(dom: ReturnType<typeof parseHTML>) {
+	const prototype = dom.window.HTMLElement.prototype;
+	const saved = [[dom.window, "location"], [dom.window, "localStorage"], [prototype, "getAnimations"], [prototype, "offsetWidth"]]
+		.map(([object, key]) => ({ object: object as object, key: key as string, descriptor: Object.getOwnPropertyDescriptor(object, key as string) }));
+	const values = new Map<string, string>();
+	Object.defineProperty(dom.window, "location", { configurable: true, value: new URL(`http://fixture${pathname}`) });
+	Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) } });
+	Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+	Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+	return () => { for (const { object, key, descriptor } of saved) { if (descriptor) Object.defineProperty(object, key, descriptor); else Reflect.deleteProperty(object, key); } };
+}
 
 test("the real transcript repairs only the arriving Markdown part, and finishes it before the turn settles", async () => {
 	const oldest: LhMessage = { ...fauxAssistantMessage("Oldest transcript explanation"), id: "oldest" };
@@ -24,18 +39,8 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
 		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />, {
-			pathname: "/chat/one",
-			prepareDom(dom) {
-				const prototype = dom.window.HTMLElement.prototype;
-				const saved = [[dom.window, "location"], [dom.window, "localStorage"], [prototype, "getAnimations"], [prototype, "offsetWidth"]]
-					.map(([object, key]) => ({ object: object as object, key: key as string, descriptor: Object.getOwnPropertyDescriptor(object, key as string) }));
-				const values = new Map<string, string>();
-				Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/one") });
-				Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) } });
-				Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
-				Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
-				return () => { for (const { object, key, descriptor } of saved) { if (descriptor) Object.defineProperty(object, key, descriptor); else Reflect.deleteProperty(object, key); } };
-			},
+			pathname,
+			prepareDom: prepareTranscriptDom,
 			fetch: async input => {
 				const url = String(input);
 				if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
@@ -43,6 +48,7 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 				if (url === "/api/chats/one") return Response.json({ id: "one", messages });
 				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
 				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: true });
+				if (url === "/api/subjects") return Response.json({}, { status: 503 });
 				if (url === "/api/chats/one/stream") return new Response(stream);
 				assert.fail(`Unexpected fixture request: ${url}`);
 			},
@@ -96,5 +102,89 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 		// The fixture unmount detaches the consume; unblock the synthetic reader.
 		try { writer.close(); } catch { /* already cancelled by the reader */ }
 		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver); else Reflect.deleteProperty(globalThis, "ResizeObserver");
+	}
+});
+
+test("notebook cards stay collapsed and the session viewer copies and exports notes outside the transcript window", async (t) => {
+	const oldest: LhMessage = { ...fauxAssistantMessage(":::notebook Kỳ vọng\n- Ghi chú đầu phiên.\n:::"), id: "oldest" };
+	const recent: LhMessage = { ...fauxAssistantMessage("Đúng rồi!\n\n:::notebook Phương sai\n- Độ phân tán $x^2$.\n:::"), id: "recent" };
+	const messages = [oldest, ...Array.from({ length: 25 }, (_, index) => newUserMessage(`Earlier reply ${index}`)), recent];
+	const clipboard: string[] = [];
+	const downloads: string[] = [];
+	const blobs: Blob[] = [];
+	const subject = { id: "probability", name: "Xác suất", sources: [] };
+	const saved = ["ResizeObserver", "navigator"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+	Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class { observe() {} unobserve() {} disconnect() {} } });
+	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (value: string) => { clipboard.push(value); } } } });
+	t.mock.method(URL, "createObjectURL", (blob: Blob) => { blobs.push(blob); return "blob:fixture"; });
+	t.mock.method(URL, "revokeObjectURL", () => {});
+	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
+	try {
+		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Đại lượng ngẫu nhiên" initialSubjectId={subject.id} initialMessages={messages} />, {
+			pathname,
+			prepareDom(dom) {
+				const restore = prepareTranscriptDom(dom);
+				const create = dom.document.createElement.bind(dom.document);
+				const mock = t.mock.method(dom.document, "createElement", (name: string) => {
+					const element = create(name);
+					if (name === "a") {
+						const anchor = element as HTMLAnchorElement;
+						anchor.click = () => { downloads.push(anchor.download); };
+					}
+					return element;
+				});
+				return () => { mock.mock.restore(); restore(); };
+			},
+			fetch: async input => {
+				const url = String(input);
+				if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+				if (url === "/api/settings") return Response.json({});
+				if (url === "/api/chats/one") return Response.json({ id: "one", messages });
+				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
+				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [] });
+				if (url === "/api/subjects") return Response.json({ subjects: [subject] });
+				assert.fail(`Unexpected fixture request: ${url}`);
+			},
+		});
+		const { document, click } = fixture;
+		const button = (label: string, scope: ParentNode = document) => {
+			const found = Array.from(scope.querySelectorAll<HTMLButtonElement>("button")).find(element => element.textContent?.trim() === label);
+			assert.ok(found, `Missing button: ${label}`);
+			return found;
+		};
+		const card = button("Ghi vào vở: Phương sai");
+		assert.equal(card.getAttribute("aria-expanded"), "false");
+		assert.doesNotMatch(document.body.textContent ?? "", /Kỳ vọng|Độ phân tán|:::notebook/);
+		assert.equal(readSourceText(sourceElements(document, "recent")).text, "Đúng rồi!");
+		await click(document.querySelector<HTMLButtonElement>('[aria-label="Sao chép ghi chú"]')!);
+		assert.equal(clipboard[0], "# Phương sai\n\n- Độ phân tán $x^2$.\n");
+		assert.equal(card.getAttribute("aria-expanded"), "false");
+		await click(card);
+		assert.equal(card.getAttribute("aria-expanded"), "true");
+		assert.match(document.body.textContent ?? "", /Độ phân tán/);
+		assert.ok(document.querySelector(".katex"));
+		await click(card);
+		assert.equal(card.getAttribute("aria-expanded"), "false");
+
+		await click(button("Vở ghi (2)"));
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Vở ghi của phiên"]');
+		assert.ok(dialog);
+		assert.match(dialog.textContent ?? "", /Môn học: Xác suất.*?1\. Kỳ vọng.*?Ghi chú đầu phiên\..*?2\. Phương sai/s);
+		assert.ok(dialog.querySelector(".katex"));
+		await click(button("Copy toàn bộ", dialog));
+		assert.match(clipboard[1]!, /^# Vở ghi: Đại lượng ngẫu nhiên\n\n\*\*Môn học:\*\* Xác suất\n[\s\S]*\$x\^2\$/);
+		assert.ok(button("Đã sao chép", dialog));
+		await click(button("Xuất .md", dialog));
+		assert.deepEqual(downloads, ["dai-luong-ngau-nhien-vo-ghi.md"]);
+		assert.equal(blobs[0]?.type, "text/markdown;charset=utf-8");
+		assert.equal(await blobs[0]?.text(), clipboard[1]);
+		await click(button("Đóng", dialog));
+		assert.equal(document.querySelector('[aria-label="Vở ghi của phiên"]'), null);
+	} finally {
+		await fixture?.close();
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
 	}
 });

@@ -84,6 +84,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
+import { NotebookNoteCard, SessionNotebook } from "@/components/notebook-note-card";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
@@ -106,7 +107,7 @@ import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
-import { isSubagentSteer, newestLearnerTurnFrom, sameTranscriptRow } from "./transcript-rows";
+import { createNotebookReader, isSubagentSteer, newestLearnerTurnFrom, sameTranscriptRow } from "./transcript-rows";
 import type { LhViewMessage } from "@/src/core";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
@@ -258,12 +259,13 @@ interface TranscriptMessageProps {
 	onOpenSide: (id: string, element: HTMLElement) => void;
 	onRetryQuestion: (question: TranscriptQuestion) => void;
 	onOpenPlan: () => void;
+	readNote: ReturnType<typeof createNotebookReader>;
 }
 
 const TranscriptMessage = memo(function TranscriptMessage({
 	message: m, mi, chatId, older, teachingStep, activeMarkdownPartId, dockQuestionId,
 	anchors, problemSnapshots, malformedQuestions, retryBlocked, compacting,
-	sideButtons, onOpenSide, onRetryQuestion, onOpenPlan,
+	sideButtons, onOpenSide, onRetryQuestion, onOpenPlan, readNote,
 }: TranscriptMessageProps) {
 	const renderSideEntry = (index: number) => {
 		const button = sideButtons[index];
@@ -427,10 +429,14 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							case "text": {
 								const sourceId = textPartMessageId(part.id);
 								const anchor = anchors[pi];
+								const { bodyMarkdown, notes } = readNote(part.text ?? "");
 								return (
-									<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-										<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-									</div>
+									<Fragment key={part.id || pi}>
+										<div id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+											<MessageResponse streaming={streamingMarkdown}>{bodyMarkdown}</MessageResponse>
+										</div>
+										{notes.map((note, index) => <NotebookNoteCard key={index} note={note} />)}
+									</Fragment>
 								);
 							}
 							case "reasoning":
@@ -572,6 +578,7 @@ export function Chat({
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
 	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
+	const [readNote] = useState(createNotebookReader);
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
@@ -2013,6 +2020,7 @@ export function Chat({
 					</>
 					)}
 					{!renaming && <SessionSubjectPill chatId={chatId} initialSubjectId={initialSubjectId} />}
+					{!renaming && <SessionNotebook key={chatId} chatId={chatId} initialSubjectId={initialSubjectId} title={titleText} messages={nativeMessages} readNote={readNote} />}
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
@@ -2116,6 +2124,7 @@ export function Chat({
 									anchors={anchors} problemSnapshots={problemSnapshots} malformedQuestions={rowMalformed}
 									retryBlocked={canRetry && !!pending} compacting={canRetry && compacting}
 									sideButtons={sideButtons} onOpenSide={openTranscriptSide} onRetryQuestion={retryTranscriptQuestion} onOpenPlan={openTranscriptPlan}
+									readNote={readNote}
 								/>;
 							})}
 

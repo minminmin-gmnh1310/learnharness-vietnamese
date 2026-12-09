@@ -97,6 +97,24 @@ it("injects the scope gate and mode-specific filtering into the teacher prompt",
 	}
 });
 
+it("composes notebook takeaway timing, format and study-mode pacing only for the teacher", () => {
+	const guidance = {
+		fast: /2–3 tight bullets covering the core formula or rule and an exam recognition cue/,
+		balanced: /3–4 tight bullets covering the core idea, the formula and its conditions, and one common trap/,
+		deep: /4–5 tight bullets covering the core idea, a formula or derivation sketch, and key conditions or edge cases/,
+	} as const;
+	for (const mode of ["fast", "balanced", "deep"] as const) {
+		const prompt = teacherAgent.createTeacherAgent(undefined, { engine: fauxEngine(), studyMode: mode }).state.systemPrompt;
+		assert.match(prompt, /at most one `:::notebook` block per reply[\s\S]*completed concept or step[\s\S]*Never give the takeaway before a check question/);
+		assert.match(prompt, /Skip the block for logistical turns, hints, and replies that only clarify something/);
+		assert.match(prompt, /:::notebook Tiêu đề ngắn\r?\n[\s\S]*\r?\n:::\r?\n/);
+		assert.match(prompt, guidance[mode]);
+		for (const role of ["prober", "practice"] as const) {
+			assert.doesNotMatch(teacherAgent.composeInstructions(role, undefined, mode), /:::notebook|notebook takeaway/);
+		}
+	}
+});
+
 /** The REAL repo prompts dir this suite must never touch (read-only). */
 const REPO_PROMPTS = path.resolve(import.meta.dirname, "../data/prompts");
 

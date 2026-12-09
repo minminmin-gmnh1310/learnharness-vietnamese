@@ -1,4 +1,19 @@
-import type { LhViewMessage } from "@/src/core";
+import { extractNotebookNotes, type LhViewMessage, type NotebookExtraction } from "@/src/core";
+
+/** Reused by the windowed rows and full-session notebook, including when the
+ * live projection rebuilds its message objects. Bound the retained source. */
+export function createNotebookReader(): (text: string) => NotebookExtraction {
+	const cache = new Map<string, NotebookExtraction>();
+	return (text) => {
+		if (!text.includes(":::notebook")) return { bodyMarkdown: text, notes: [] };
+		const cached = cache.get(text);
+		if (cached) return cached;
+		const result = extractNotebookNotes(text);
+		cache.set(text, result);
+		if (cache.size > 256) cache.delete(cache.keys().next().value!);
+		return result;
+	};
+}
 
 export function isSubagentSteer(message: LhViewMessage): boolean {
 	return (message.metadata as { subagentResult?: unknown } | undefined)?.subagentResult != null;
