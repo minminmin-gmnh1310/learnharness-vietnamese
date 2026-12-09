@@ -10,6 +10,7 @@ import { createFileCache } from "./file-cache.ts";
 interface Ledger {
 	version: 1;
 	subjects: Subject[];
+	graphFingerprints?: Record<string, string>;
 }
 
 const cache = createFileCache<Ledger>();
@@ -38,27 +39,42 @@ function read(): Ledger {
 	return cache.read(SUBJECTS_FILE, load) ?? load();
 }
 
-function write(subjects: Subject[]): void {
+function write(ledger: Ledger): void {
 	fs.mkdirSync(path.dirname(SUBJECTS_FILE), { recursive: true });
 	cache.invalidate(SUBJECTS_FILE);
-	writeFileAtomicSync(SUBJECTS_FILE, JSON.stringify({ version: 1, subjects }, null, "\t") + "\n");
+	writeFileAtomicSync(SUBJECTS_FILE, JSON.stringify(ledger, null, "\t") + "\n");
 }
 
-export const subjectStore: SubjectStore = {
+export const subjectStore: SubjectStore & {
+	graphFingerprint(id: string): string | undefined;
+	saveGraphFingerprint(id: string, fingerprint: string): void;
+} = {
 	list: () => structuredClone(read().subjects),
 	get: (id) => structuredClone(read().subjects.find((subject) => subject.id === id) ?? null),
 	save(subject) {
-		const subjects = [...read().subjects];
+		const ledger = read();
+		const subjects = [...ledger.subjects];
 		const index = subjects.findIndex((entry) => entry.id === subject.id);
 		if (index < 0) subjects.push(subject);
 		else subjects[index] = subject;
-		write(subjects);
+		write({ ...ledger, subjects });
 	},
 	delete(id) {
-		const { subjects } = read();
-		const remaining = subjects.filter((subject) => subject.id !== id);
-		if (remaining.length === subjects.length) return false;
-		write(remaining);
+		const ledger = read();
+		const subjects = ledger.subjects.filter((subject) => subject.id !== id);
+		if (subjects.length === ledger.subjects.length) return false;
+		const graphFingerprints = { ...ledger.graphFingerprints };
+		delete graphFingerprints[id];
+		write({ ...ledger, subjects, graphFingerprints });
 		return true;
+	},
+	graphFingerprint(id) {
+		const fingerprint = read().graphFingerprints?.[id];
+		return typeof fingerprint === "string" ? fingerprint : undefined;
+	},
+	saveGraphFingerprint(id, fingerprint) {
+		const ledger = read();
+		if (!ledger.subjects.some((subject) => subject.id === id) || ledger.graphFingerprints?.[id] === fingerprint) return;
+		write({ ...ledger, graphFingerprints: { ...ledger.graphFingerprints, [id]: fingerprint } });
 	},
 };

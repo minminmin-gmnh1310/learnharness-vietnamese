@@ -61,6 +61,7 @@ import type {
 	EmissionStats,
 	GraphEdge,
 	GraphNode,
+	NotesSource,
 	ProvenancePoint,
 	GraphSnapshot,
 } from "./contracts.ts";
@@ -540,6 +541,7 @@ export function graphSnapshot(
 	deps: GraphDeps,
 	sourceNames: Readonly<Record<string, string>> = {},
 	getChatTitle: (id: string) => string | undefined = (id) => deps.chatStore.getChat(id)?.title,
+	notesSources?: readonly NotesSource[],
 ): GraphSnapshot {
 	const graph = getGraph(deps.graphStore);
 	// The canvas-facing lossy image: propositions + derived implication
@@ -568,11 +570,11 @@ export function graphSnapshot(
 	for (const chats of nodeChats.values()) {
 		for (const id of chats) sourceIds.add(id);
 	}
+	for (const chain of graph.chains) for (const point of chain.provenance) sourceIds.add(point.chatId);
 	const sessions: Record<string, string> = {};
 	const fileSources: Record<string, string> = {};
-	// One read of the sources map per snapshot: readSources() re-reads and
-	// re-parses sources.json on every call.
-	const sourcePaths = new Map(deps.graphStore.readSources().map((s) => [s.id, s.filePath]));
+	// Use the same source records for labels and any server-side subject join.
+	const sourcePaths = new Map((notesSources ?? deps.graphStore.readSources()).map((s) => [s.id, s.filePath]));
 	for (const id of sourceIds) {
 		const title = getChatTitle(id);
 		if (title !== undefined) {

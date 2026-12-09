@@ -1105,10 +1105,16 @@ export function GraphView({
 	// consumed by the visibility feed and the "no matches" hint.
 	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds, deferredSubjectId) : new Set<string>(),
 		[snapshot, query, folderVisibleIds, deferredSubjectId]);
+	const subjectDirectEdges = useMemo(() => {
+		if (!snapshot || !deferredSubjectId) return null;
+		return new Set(snapshot.chains.flatMap(({ premises, conclusion, subjectIds }) => premises.length === 1 && subjectIds?.includes(deferredSubjectId)
+			? [`${premises[0]}\0${conclusion}`] : []));
+	}, [snapshot, deferredSubjectId]);
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
 	const [refreshTick, setRefreshTick] = useState(0);
+	useEffect(() => graphSnapshots.subscribe((data) => startTransition(() => setSourceSnapshot(data))), []);
 	useEffect(() => {
 		const refresh = () => setRefreshTick((tick) => tick + 1);
 		window.addEventListener(SUBJECT_MEMBERSHIP_CHANGED, refresh);
@@ -1498,10 +1504,10 @@ export function GraphView({
 	// Feed #3 — visibility: hidden nodes drop out of rendering, picking,
 	// hover, AND labels; edges drop when either endpoint is hidden.
 	useEffect(() => {
-		rendererRef.current?.setVisible(filtering ? visibleIds : null);
+		rendererRef.current?.setVisible(filtering ? visibleIds : null, subjectDirectEdges);
 		// The open detail card cannot outlive its node's visibility.
 		setSelected((sel) => (sel && visibleIds.has(sel.node.id) ? sel : null));
-	}, [visibleIds, filtering, isEmpty]);
+	}, [visibleIds, filtering, isEmpty, subjectDirectEdges]);
 
 	// Feed #4 — region tuning. `isEmpty` in the deps (same as Feed #2):
 	// the settings fetch resolves BEFORE the snapshot creates the renderer,

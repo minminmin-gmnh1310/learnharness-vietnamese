@@ -1,10 +1,11 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { PaperclipIcon } from "lucide-react";
-import { DEFAULT_STUDY_MODE, type StudyMode, type Subject } from "@/src/core";
+import { PaperclipIcon, WaypointsIcon } from "lucide-react";
+import { DEFAULT_STUDY_MODE, type StudyMode, type Subject, type SubjectGraphSyncSummary } from "@/src/core";
 import { pathsForFiles } from "@/components/attach-files-button";
 import { HostDialog } from "@/components/host-dialog";
+import { refreshGraphSnapshots } from "@/components/graph-snapshots";
 import { StudyModeSelect } from "@/components/study-mode-control";
 import { SubjectSourceList } from "@/components/subject-controls";
 import { deleteSubject, saveSubjectDraft } from "@/components/subject-snapshot";
@@ -24,8 +25,14 @@ export function SubjectWorkspace({ subject, onClose, onStart }: {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const saving = useRef(false);
+	const syncInFlight = useRef(false);
+	const [syncing, setSyncing] = useState(false);
+	const [syncSummary, setSyncSummary] = useState<SubjectGraphSyncSummary>();
+	const [syncError, setSyncError] = useState("");
 	const picker = useRef<HTMLInputElement>(null);
 	const heading = subject ? "Cài đặt môn học" : "Tạo môn học";
+	const originalSources = subject?.sources ?? [];
+	const sourcesChanged = originalSources.length !== sources.length || originalSources.some((source, index) => source.path !== sources[index]?.path);
 
 	const addFiles = (files: FileList) => {
 		const { paths, skipped } = pathsForFiles(files, (file) => window.lh?.getPathForFile?.(file) ?? "");
@@ -57,14 +64,33 @@ export function SubjectWorkspace({ subject, onClose, onStart }: {
 	const save = (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		void run(async () => {
-			const original = subject?.sources ?? [];
-			const sourcesChanged = original.length !== sources.length || original.some((source, index) => source.path !== sources[index]?.path);
 			await saveSubjectDraft(subject?.id, {
 				name: name.trim(), instructions, defaultStudyMode: mode,
 				...(sourcesChanged ? { sources: sources.map(({ path, name }) => ({ path, name })) } : {}),
 			});
 		});
 	};
+
+	const syncGraph = async () => {
+		if (!subject || syncInFlight.current) return;
+		syncInFlight.current = true;
+		setSyncing(true);
+		setSyncError("");
+		setSyncSummary(undefined);
+		try {
+			const response = await fetch(`/api/subjects/${encodeURIComponent(subject.id)}/sync-graph`, { method: "POST" });
+			const data = await response.json() as { summary?: SubjectGraphSyncSummary; error?: string };
+			if (!response.ok || !data.summary) throw new Error(data.error || "Không đồng bộ được Graph. Hãy thử lại.");
+			await refreshGraphSnapshots();
+			setSyncSummary(data.summary);
+		} catch (failure) {
+			setSyncError(failure instanceof Error ? failure.message : "Không đồng bộ được Graph. Hãy thử lại.");
+		} finally {
+			syncInFlight.current = false;
+			setSyncing(false);
+		}
+	};
+	const skippedFiles = syncSummary?.skippedFiles.filter(({ reason }) => reason !== "unchanged") ?? [];
 
 	return (
 		<HostDialog open onClose={() => {
@@ -118,6 +144,26 @@ export function SubjectWorkspace({ subject, onClose, onStart }: {
 						<Button type="button" variant="outline" disabled={busy} onClick={onClose}>Hủy</Button>
 						<Button type="submit" disabled={busy || !name.trim()}>{subject ? "Lưu thay đổi" : "Tạo môn học"}</Button>
 					</div>
+					{subject && (
+						<div className="grid gap-1.5 border-t pt-2">
+							<Button type="button" size="sm" variant="outline" className="justify-self-start" disabled={busy || syncing || sourcesChanged} onClick={() => void syncGraph()}>
+								<WaypointsIcon aria-hidden />Trích xuất &amp; nối Graph
+							</Button>
+							{sourcesChanged && <p className="text-xs text-muted-foreground">Lưu thay đổi tài liệu trước khi đồng bộ.</p>}
+							{syncing && <p role="status" className="text-xs text-muted-foreground">Đang trích xuất và nối Graph môn học...</p>}
+							{syncError && <p role="alert" className="text-xs text-destructive">{syncError}</p>}
+							{syncSummary && <p role="status" className="text-xs text-muted-foreground">
+								{syncSummary.extractedSessions} phiên, {syncSummary.importedSources} tệp · {syncSummary.addedNodes} nút mới, {syncSummary.addedChains} liên kết mới, {syncSummary.mergedDuplicates} nút trùng đã gộp.
+							</p>}
+							{syncSummary && (skippedFiles.length > 0 || syncSummary.issues.length > 0) && <details className="text-xs text-muted-foreground">
+								<summary>{skippedFiles.length} tệp bỏ qua · {syncSummary.issues.length} mục cần kiểm tra</summary>
+								<ul className="mt-1 space-y-1 break-words">
+									{skippedFiles.map(({ path, error }) => <li key={path}>{path} · {error}</li>)}
+									{syncSummary.issues.map(({ sessionId, error }, index) => <li key={index}>{sessionId && `${sessionId} · `}{error}</li>)}
+								</ul>
+							</details>}
+						</div>
+					)}
 					{subject && (
 						<div className="flex flex-wrap justify-between gap-2 border-t pt-2">
 							<Button type="button" variant="outline" disabled={busy} onClick={() => { onClose(); onStart(subject.id); }}>Bắt đầu chat mới trong môn này</Button>

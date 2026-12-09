@@ -86,6 +86,8 @@ export interface NotesSource {
 	 * ignored: every explicit notes import processes the whole file. New
 	 * imports do not compute or write this field. No migration is needed. */
 	contentFp?: string;
+	/** SHA-256 of the bytes used by the last fully completed import. */
+	completedContentSha256?: string;
 	/** The run's usage log — same append-only discipline as
 	 *  ChatRecord.extractions, idempotent per startedAt. */
 	extractions?: ExtractionRunUsage[];
@@ -282,7 +284,11 @@ export interface Cluster {
 }
 
 export interface GraphViewNode extends GraphNode {
-	/** Subjects of the surviving sessions in this node's provenance. */
+	/** Subjects of the surviving sessions and attached files in the provenance. */
+	subjectIds?: string[];
+}
+
+export interface GraphViewChain extends GraphChain {
 	subjectIds?: string[];
 }
 
@@ -309,7 +315,7 @@ export interface GraphSnapshot {
 	/** The STORED reasoning chains (merged by (premises, conclusion) at
 	 *  read): the chain table's and the practice pipeline's input — they
 	 * read the truth, never the derived fan-out. */
-	chains: GraphChain[];
+	chains: GraphViewChain[];
 	/** chatId → title, for every chat that touched the graph. */
 	sessions: Record<string, string>;
 	/** srcId → file path, for every IMPORTED NOTES file that touched the

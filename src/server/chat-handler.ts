@@ -14,6 +14,7 @@ import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "..
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
+import { subjectGraphSourceIds } from "./subject-graph-sources.ts";
 import { analyzeMistakes } from "../agent/subagents/mistakes.ts";
 import { createMistakeScanner, practiceMistakes } from "./mistakes.ts";
 import { practicePedagogyState } from "../core/practice-pedagogy.ts";
@@ -141,9 +142,10 @@ export const extraction = createExtractionPipeline({
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	getNotesExtractionConcurrency: () => effectiveSettings().graph.notesExtractionConcurrency,
 	getExtractionLanguage: () => effectiveSettings().graph.extractionLanguage,
+	getSubjectSourceIds: subjectGraphSourceIds,
 	stageProvider: (role) => resolveStageProvider(role),
-	prepareStages: () => {
-		const providers = [resolveStageProvider("extractor"), resolveStageProvider("auditor")];
+	prepareStages: (roles = ["extractor", "auditor"]) => {
+		const providers = roles.map(resolveStageProvider);
 		// Do not contact a catalog when one stage has no configured model.
 		if (providers.some((provider) => !provider)) return undefined;
 		const chatGPT = providers.includes("chatgpt");

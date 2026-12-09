@@ -607,6 +607,7 @@ export class GraphCanvasRenderer {
 	private nodeById = new Map<string, CanvasNode>();
 	private settings: GraphRenderSettings | null = null;
 	private visible: ReadonlySet<string> | null = null;
+	private subjectDirectEdges: ReadonlySet<string> | null = null;
 
 	// ── Live physics ──
 	// One d3-force sim shared with the server settle (createGraphSimulation
@@ -883,10 +884,15 @@ export class GraphCanvasRenderer {
 		if (changed) this.markDirty();
 	}
 
-	setVisible(visible: ReadonlySet<string> | null): void {
+	setVisible(visible: ReadonlySet<string> | null, subjectDirectEdges: ReadonlySet<string> | null = null): void {
 		this.visible = visible;
+		this.subjectDirectEdges = subjectDirectEdges;
 		this.geoVersion++; // member visibility changes hulls + paths
 		this.markDirty();
+	}
+
+	private edgeMatchesSubject(from: string, to: string): boolean {
+		return !this.subjectDirectEdges || isImpNodeId(from) || isImpNodeId(to) || this.subjectDirectEdges.has(`${from}\0${to}`);
 	}
 
 	/** Frame the whole graph (padding included). Keeps the camera on later
@@ -1281,7 +1287,7 @@ export class GraphCanvasRenderer {
 		const shafts = new Path2D();
 		const heads = new Path2D();
 		for (const e of data.edges) {
-			if (!isVisible(e.from) || !isVisible(e.to)) continue;
+			if (!isVisible(e.from) || !isVisible(e.to) || !this.edgeMatchesSubject(e.from, e.to)) continue;
 			const a = this.nodeById.get(e.from);
 			const b = this.nodeById.get(e.to);
 			if (!a || !b) continue;
@@ -1539,7 +1545,7 @@ export class GraphCanvasRenderer {
 				// segments still stroked into the (visible-only) bitmap cut
 				// diagonal hue streaks across other clusters' regions (user-
 				// reported 2026-09-14) — rect, discs, and anchors already filter.
-				if (!isVisible(e.from) || !isVisible(e.to)) continue;
+				if (!isVisible(e.from) || !isVisible(e.to) || !this.edgeMatchesSubject(e.from, e.to)) continue;
 				const a = this.nodeById.get(e.from);
 				const b = this.nodeById.get(e.to);
 				if (!a || !b) continue;

@@ -10,6 +10,7 @@ export * from "./chats.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
 export * from "./source-deletion.ts";
+export { decodeNotesFile, notesContentSha256 } from "./notes-import.ts";
 export { NotesImportError } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";
 export { joinPages } from "../agent/subagents/pdf-markdown.ts";
@@ -50,6 +51,7 @@ export { customSttKeyGet, customSttKeyMutation, clearCustomSttKey } from "./cust
 export { localSttStatusResponse, localSttDownloadResponse, localSttRemoveResponse, transcribeParakeet } from "./local-stt/http.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
 export { resolveSubjectAssignment, saveSubject } from "./subjects.ts";
+export { syncSubjectGraph } from "./subject-graph-sync.ts";
 export { mistakeList, parseMistakePatch, resolveMistakeDrill } from "./mistakes.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";

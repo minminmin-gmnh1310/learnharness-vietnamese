@@ -16,6 +16,7 @@ export function createSnapshotReader<T>(url: string) {
 	let previousJson: string | undefined;
 	let inFlight: SnapshotRequest<T> | undefined;
 	let generation = 0;
+	const listeners = new Set<(snapshot: T) => void>();
 
 	function join(request: SnapshotRequest<T>, signal?: AbortSignal): Promise<T> {
 		if (!signal) request.unscoped = true;
@@ -52,7 +53,10 @@ export function createSnapshotReader<T>(url: string) {
 				const json = await response.text();
 				controller.signal.throwIfAborted();
 				if (version !== generation) return inFlight?.promise ?? current ?? JSON.parse(json) as T;
-				if (current === undefined || previousJson !== json) current = JSON.parse(json) as T;
+				if (current === undefined || previousJson !== json) {
+					current = JSON.parse(json) as T;
+					for (const listener of listeners) listener(current);
+				}
 				previousJson = json;
 				return current;
 			}).finally(() => {
@@ -65,8 +69,15 @@ export function createSnapshotReader<T>(url: string) {
 		return join(request, signal);
 	}
 
-	return { peek: () => current, read };
+	return { peek: () => current, read, subscribe(listener: (snapshot: T) => void) {
+		listeners.add(listener);
+		return () => { listeners.delete(listener); };
+	} };
 }
 
 export const graphSnapshots = createSnapshotReader<GraphSnapshot>("/api/graph");
 export const sourceSnapshots = createSnapshotReader<SourceDirectory>("/api/graph/sources");
+
+export async function refreshGraphSnapshots(): Promise<void> {
+	await Promise.allSettled([graphSnapshots.read(true), sourceSnapshots.read(true)]);
+}

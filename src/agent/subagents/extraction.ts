@@ -35,6 +35,9 @@ import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts"
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
+import { createPropositionCandidateSearch } from "../../core/proposition-candidates.ts";
+import { applySubjectReconciliation, scopeSubjectGraph, subjectGraphFingerprint } from "../../core/subject-graph.ts";
+import { reviewSubjectGraph } from "./subject-reconciler.ts";
 
 /**
  * The extraction pipeline (vision §1 construction, 2026-09-02 redesign;
@@ -501,6 +504,25 @@ export function sourceDigest(graph: DerivedGraph, sourceId: string): string {
 	return lines.join("\n");
 }
 
+const SUBJECT_EXTRACTION_GUIDANCE = `Use the existing knowledge from this Subject (Môn học) first. When the source teaches an existing idea under different wording, submit it with its own source evidence so the auditor can merge it into the existing node. Reuse the exact graph IDs for prior ideas that this source builds on. Include sound prerequisite or derivation chains that connect the current material to concepts previously learned in other chats or documents in the same Subject. Shared topic or vocabulary alone does not justify a chain.`;
+
+function subjectDigest(graph: DerivedGraph, sourceIds: ReadonlySet<string>, sourceId: string, text: string): string {
+	const siblingSources = new Set(sourceIds);
+	siblingSources.delete(sourceId);
+	const scoped = scopeSubjectGraph(graph, siblingSources);
+	const { nodes } = scoped;
+	if (!nodes.length) return "";
+	const query = { id: "", name: "", statement: text.slice(0, 16_000), aliases: [] };
+	const ranked = createPropositionCandidateSearch(nodes)(query).map(({ node }) => node);
+	const selected = [...new Set([...ranked, ...nodes.slice().reverse()])].slice(0, 24);
+	const ids = new Set(selected.map(({ id }) => id));
+	const chains = scoped.chains.filter((chain) => ids.has(chain.conclusion) && chain.premises.every((id) => ids.has(id))).slice(-32);
+	return ["EXISTING SUBJECT KNOWLEDGE (other chats or documents; use IDs verbatim):",
+		...selected.map(({ id, name, statement }) => `  ${id} | ${name} | ${statement.replace(/\s+/g, " ")}`),
+		...chains.map(({ premises, conclusion }) => `  [${premises.join(" + ")} ⇒ ${conclusion}]`),
+	].join("\n");
+}
+
 /** The extractor over ONE session transcript (the chat front door).
  *  `batchIds` — the CURRENT batch's teacher-prose message ids — is the
  *  anchor boundary: every submitted proposition's messageId must name
@@ -509,6 +531,7 @@ function runExtractor(
 	engine: PiEngine | undefined,
 	sourceId: string,
 	language: GraphExtractionLanguage,
+	subjectAware: boolean,
 	prompt: string,
 	existingIds: ReadonlySet<string>,
 	batchIds: ReadonlySet<string>,
@@ -529,7 +552,7 @@ function runExtractor(
 		parameters: sessionFindingsSchema,
 		fill: fillFindings,
 		validate: (value) => validateSessionAnchors(value, batchIds) ?? validateFindingsChains(value, existingIds),
-		systemPrompt: withExtractionLanguage(EXTRACTOR_INSTRUCTIONS, language),
+		systemPrompt: withExtractionLanguage(subjectAware ? `${EXTRACTOR_INSTRUCTIONS}\n\n${SUBJECT_EXTRACTION_GUIDANCE}` : EXTRACTOR_INSTRUCTIONS, language),
 		prompt,
 		engine,
 		signal,
@@ -547,6 +570,7 @@ function runNotesExtractor(
 	engine: PiEngine | undefined,
 	sourceId: string,
 	language: GraphExtractionLanguage,
+	subjectAware: boolean,
 	prompt: string,
 	existingIds: ReadonlySet<string>,
 	signal: AbortSignal | undefined,
@@ -561,7 +585,7 @@ function runNotesExtractor(
 		parameters: findingsSchema,
 		fill: fillNotesFindings,
 		validate: (value) => validateFindingsChains(value, existingIds),
-		systemPrompt: withExtractionLanguage(NOTES_EXTRACTOR_INSTRUCTIONS, language),
+		systemPrompt: withExtractionLanguage(subjectAware ? `${NOTES_EXTRACTOR_INSTRUCTIONS}\n\n${SUBJECT_EXTRACTION_GUIDANCE}` : NOTES_EXTRACTOR_INSTRUCTIONS, language),
 		prompt,
 		engine,
 		signal,
@@ -605,6 +629,7 @@ function runAuditor(
 	engine: PiEngine | undefined,
 	sourceId: string,
 	language: GraphExtractionLanguage,
+	subjectAware: boolean,
 	prompt: string,
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
@@ -625,7 +650,7 @@ and adds the incoming English wording as an alias with its provenance.`;
 		toolDescription: "Submit the identity verdicts ONLY (links) — never the propositions themselves.",
 		parameters: auditSchema,
 		fill: fillAudit,
-		systemPrompt: `${AUDITOR_INSTRUCTIONS}\n\n${wording}`,
+		systemPrompt: `${AUDITOR_INSTRUCTIONS}\n\n${wording}${subjectAware ? "\n\nPrefer an equivalent record from this Subject (Môn học). Candidate lists prioritize these records and subjectCandidateIds identifies them in the initial review. Match paraphrases across the Subject's different chats and documents while retaining established distinctions such as different assumptions or conclusions." : ""}`,
 		prompt,
 		engine,
 		signal,
@@ -854,7 +879,11 @@ export interface ExtractionModels {
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
 }
 
+type ExtractionSource = { chatId: string } | { filePath: string; sourceId?: string; subjectId?: string };
+
 export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
+	/** Live source membership, injected by the server. Undefined means unassigned. */
+	getSubjectSourceIds?: (source: ExtractionSource) => ReadonlySet<string> | undefined;
 	/** The chunk budget — the transcript-token share of the extractor's
 	 *  context; batches fill to it (the trigger fires on the same number,
 	 *  read fresh per turn by the composition root). OPTIONAL with the
@@ -871,7 +900,7 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	stageProvider?: (role: ModelRole) => string | undefined;
 	/** Optional async preflight hook (e.g., refreshing subscription model
 	 *  catalogs) run before readiness validation. */
-	prepareStages?: () => Promise<void> | undefined;
+	prepareStages?: (roles?: readonly ("extractor" | "auditor")[]) => Promise<void> | undefined;
 }
 
 export type StartChatExtractionResult =
@@ -887,6 +916,10 @@ export interface NotesImportInput {
 	filePath: string;
 	/** The file's raw content, VERBATIM — any format. */
 	text: string;
+	contentSha256?: string;
+	subjectId?: string;
+	/** An existing imported source with this filePath, for legacy identities. */
+	sourceId?: string;
 }
 
 /** A notes import did not finish. Earlier graph writes and billed usage are
@@ -903,6 +936,8 @@ export class NotesImportError extends Error {
 	}
 }
 
+export class SubjectReconciliationRetryError extends Error {}
+
 export interface ExtractionPipeline {
 	/** Prepare, validate readiness, and register ONE chat extraction run
 	 *  before handing off batch execution asynchronously. */
@@ -917,6 +952,8 @@ export interface ExtractionPipeline {
 	 *  synchronously under source exclusion, after readiness checks and
 	 *  before source metadata or inference, for caller-owned placement. */
 	importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats>;
+	reconcileSubject(input: { id: string; name: string; sourceIds: () => ReadonlySet<string> | undefined; previousFingerprint?: string }):
+		Promise<{ fingerprint: string; addedChains: number; mergedDuplicates: number }>;
 }
 
 /** pi's per-step usage, flattened to the persisted CallUsage fields
@@ -1014,11 +1051,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 *  found unset (test values count as configured — they ARE engines),
 	 *  and whether a configured stage's provider key is gone (provider-key
 	 *  interlude, 2026-09-25) — both refuse BEFORE any batch runs. */
-	function refuseIfStagesUnready(): void {
-		const roles: readonly [ModelRole, PiEngine | undefined][] = [
-			["extractor", deps.extractor],
-			["auditor", deps.auditor],
-		];
+	function refuseIfStagesUnready(needed: readonly ("extractor" | "auditor")[] = ["extractor", "auditor"]): void {
+		const roles = needed.map((role) => [role, deps[role]] as const);
 		if (deps.stageProvider) {
 			// 1. Configuration check (direct test override wins over stageProvider).
 			const configured: [ModelRole, PiEngine | undefined, string | undefined][] = roles.map(
@@ -1196,7 +1230,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// every earlier batch (cross-source runs stay parallel — the
 		// digest is source-scoped, so only SAME-source order matters).
 		const graph = getGraph(graphStore);
-		const digest = sourceDigest(graph, sourceId);
+		const subjectSources = deps.getSubjectSourceIds?.({ chatId: sourceId });
+		const digest = [sourceDigest(graph, sourceId), subjectSources && subjectDigest(graph, subjectSources, sourceId, view)].filter(Boolean).join("\n\n");
 		const prompt = digest === "" ? view : `${digest}\n\n${view}`;
 		console.info(
 			`[extraction ${jobKey}] extractor starting (${view.split("\n").length} markdown lines` +
@@ -1208,6 +1243,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			stageEngine("extractor", deps.extractor),
 			sourceId,
 			language,
+			subjectSources !== undefined,
 			prompt,
 			new Set(graph.nodes.map((n) => n.id)),
 			batchIds,
@@ -1221,7 +1257,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return findings;
 	}
 
-	async function audit(jobKey: string, sourceId: string, language: GraphExtractionLanguage, findings: SessionFindings): Promise<AuditVerdicts> {
+	async function audit(jobKey: string, sourceId: string, language: GraphExtractionLanguage, findings: SessionFindings,
+		source: ExtractionSource,
+	): Promise<AuditVerdicts> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
 		const graph = getGraph(graphStore);
@@ -1237,11 +1275,14 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// projection omits messageId (2026-10-13): the auditor is
 		// IDENTITY-only and never sees the passages, so anchors are useless
 		// to it — they add cognitive load, not signal.
-		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions);
+		const subjectSources = deps.getSubjectSourceIds?.(source);
+		const preferredIds = new Set(subjectSources ? scopeSubjectGraph(graph, subjectSources).nodes.map(({ id }) => id) : []);
+		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions, preferredIds, graph.nodes);
 		const auditResult = await runAuditor(
 			stageEngine("auditor", deps.auditor),
 			sourceId,
 			language,
+			subjectSources !== undefined,
 			`Review these proposed findings against the supplied existing records. matches points from finding ids to candidateIds; candidates contains those records:\n\n` +
 				`${JSON.stringify(
 					{
@@ -1252,6 +1293,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							aliases: p.aliases,
 						})),
 						...review.initialCandidates,
+						...(subjectSources ? { subjectCandidateIds: review.initialCandidates.candidates.map(({ id }) => id).filter((id) => preferredIds.has(id)) } : {}),
 					},
 					null,
 					2,
@@ -1397,7 +1439,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							// Audit through merge is one process-wide critical section.
 							return withAuditLock(jobKey, "chat", undefined, async () => {
 								setPhase(jobKey, "auditing", "chat", undefined, part);
-								const auditResult = await audit(jobKey, chatId, extractionLanguage, findings);
+								const auditResult = await audit(jobKey, chatId, extractionLanguage, findings, { chatId });
 								setPhase(jobKey, "merging", "chat", undefined, part);
 								// Never merge for a session deleted during a run.
 								if (!chatStore.getChat(chatId)) {
@@ -1557,9 +1599,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	async function notesExtract(
 		jobKey: string,
 		language: GraphExtractionLanguage,
-		input: { id: string; filePath: string; text: string; part?: { i: number; n: number } },
+		input: NotesImportInput & { id: string; part?: { i: number; n: number } },
 		digest: string,
 		knownIds: ReadonlySet<string>,
+		subjectAware: boolean,
 	): Promise<NotesFindings> {
 		// jobKey (per-chunk jobs, owner 2026-09-28): the registry key —
 		// "src#i" for chunk jobs — so the abort signal reaches the call.
@@ -1577,6 +1620,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			stageEngine("extractor", deps.extractor),
 			input.id,
 			language,
+			subjectAware,
 			prompt,
 			knownIds,
 			signal,
@@ -1593,7 +1637,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	// schema now that attribution is gone) — audit() above, verbatim.
 
 	async function runNotesExtraction(
-		input: { id: string; filePath: string; text: string; importedAt: string },
+		input: NotesImportInput & { id: string; importedAt: string },
 		extractionLanguage: GraphExtractionLanguage,
 	): Promise<EmissionStats> {
 		const { id } = input;
@@ -1613,7 +1657,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			const configured = deps.getNotesExtractionConcurrency?.();
 			const concurrency = isNotesExtractionConcurrency(configured) ? configured : FACTORY_SETTINGS.graph.notesExtractionConcurrency;
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
-			async function runChunk(chunkIndex: number, chunk: string, digest: string, knownIds: ReadonlySet<string>, previous: Promise<void>): Promise<PromiseSettledResult<EmissionStats>> {
+			async function runChunk(chunkIndex: number, chunk: string, graph: DerivedGraph, digest: string, knownIds: ReadonlySet<string>, previous: Promise<void>): Promise<PromiseSettledResult<EmissionStats>> {
 				const part = chunks.length > 1 ? { i: chunkIndex + 1, n: chunks.length } : undefined;
 				// The preparation row becomes the first real chunk, retaining
 				// its controller/start time without a separate usage record.
@@ -1633,7 +1677,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 						value: await runJob({ id, kind: "notes", label: input.filePath, part }, async (jobKey) => {
 							setPhase(jobKey, "extracting", "notes", input.filePath, part);
 							chunkSignal = runningExtractions.get(jobKey)?.controller.signal;
-							const findings = await notesExtract(jobKey, extractionLanguage, { ...input, text: chunk, part }, digest, knownIds);
+							const source = { filePath: input.filePath, subjectId: input.subjectId, sourceId: id };
+							const subjectSources = deps.getSubjectSourceIds?.(source);
+							const context = [digest, subjectSources && subjectDigest(graph, subjectSources, id, chunk)].filter(Boolean).join("\n\n");
+							const findings = await notesExtract(jobKey, extractionLanguage, { ...input, text: chunk, part }, context, knownIds, subjectSources !== undefined);
 							setPhase(jobKey, "waiting", "notes", input.filePath, part);
 							await previous;
 							chunkSignal?.throwIfAborted();
@@ -1643,7 +1690,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							// per chunk so cross-source runs interleave fairly.
 							return withAuditLock(jobKey, "notes", input.filePath, async () => {
 								setPhase(jobKey, "auditing", "notes", input.filePath, part);
-								const auditResult = await audit(jobKey, input.id, extractionLanguage, findings);
+								const auditResult = await audit(jobKey, input.id, extractionLanguage, findings, source);
 								setPhase(jobKey, "merging", "notes", input.filePath, part);
 								const merged = mergeFindings(
 									id,
@@ -1687,7 +1734,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				const knownIds = new Set(graph.nodes.map((node) => node.id));
 				let previous = Promise.resolve();
 				const jobs = chunks.slice(start, start + concurrency).map((chunk, offset) => {
-					const job = runChunk(start + offset, chunk, digest, knownIds, previous);
+					const job = runChunk(start + offset, chunk, graph, digest, knownIds, previous);
 					// An early failure cannot let a later audit overtake a still-running predecessor.
 					previous = Promise.all([previous, job]).then(() => {});
 					return job;
@@ -1722,7 +1769,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	/** Every explicit import processes the whole file. Identity, source digest,
 	 * auditor and usage history remain source-scoped; this is not exactly-once. */
 	async function importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats> {
-		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
+		const existing = input.sourceId && graphStore.readSources().find((source) => source.id === input.sourceId && source.filePath === input.filePath);
+		const id = existing ? existing.id : `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
 		// Acquire BEFORE placement and source upsert: overlapping contents must not alter metadata.
 		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
 		inFlight.add(id);
@@ -1753,7 +1801,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			onAdmitted?.();
 			const importedAt = new Date().toISOString();
 			graphStore.upsertSource({ id, filePath: input.filePath, importedAt });
-			return await runNotesExtraction({ id, ...input, importedAt }, extractionLanguage);
+			const stats = await runNotesExtraction({ id, ...input, importedAt }, extractionLanguage);
+			if (input.contentSha256) graphStore.upsertSource({ id, filePath: input.filePath, importedAt, completedContentSha256: input.contentSha256 });
+			return stats;
 		} catch (err) {
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
 			throw new NotesImportError("failed", { nodes: 0, chains: 0 }, err instanceof Error ? err.message : String(err), { cause: err });
@@ -1763,6 +1813,45 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		}
 	}
 
-	return { startExtraction, runExtraction, importNotes };
+	async function reconcileSubject({ id, name, sourceIds, previousFingerprint }: Parameters<ExtractionPipeline["reconcileSubject"]>[0]) {
+		const language = deps.getExtractionLanguage?.() ?? FACTORY_SETTINGS.graph.extractionLanguage;
+		const readScope = () => {
+			const sources = sourceIds();
+			if (!sources) throw new SubjectReconciliationRetryError("Môn học không còn tồn tại.");
+			const graph = scopeSubjectGraph(getGraph(graphStore), sources);
+			return { graph, sources, fingerprint: subjectGraphFingerprint(graph, sources, language) };
+		};
+		const before = readScope();
+		const fingerprint = before.fingerprint;
+		if (fingerprint === previousFingerprint || before.graph.nodes.length < 2) return { fingerprint, addedChains: 0, mergedDuplicates: 0 };
+		setPhase(id, "queued", "notes", name);
+		const signal = runningExtractions.get(id)?.controller.signal;
+		try {
+			await deps.prepareStages?.(["auditor"]);
+			signal?.throwIfAborted();
+			refuseIfStagesUnready(["auditor"]);
+			const engine = stageEngine("auditor", deps.auditor);
+			if (!engine) throw new ModelsNotConfiguredError([ROLE_SLOT.auditor]);
+			setPhase(id, "auditing", "notes", name);
+			const plan = await reviewSubjectGraph({ subjectId: id, graph: before.graph, sourceIds: before.sources, language, engine, signal,
+				onStep: (usage, model) => recordStep(id, "auditor", callUsage(usage), model) });
+			return await withAuditLock(id, "notes", name, async () => {
+				const live = readScope();
+				// An extractor may still reference a node ID from an earlier digest.
+				// Leave the pass retryable until those runs drain before removing IDs.
+				if (live.fingerprint !== fingerprint || (plan.duplicates.length && inFlight.size)) {
+					throw new SubjectReconciliationRetryError("Graph đang thay đổi. Hãy đồng bộ lại để hoàn tất nối Graph.");
+				}
+				setPhase(id, "merging", "notes", name);
+				const stats = applySubjectReconciliation(graphStore, live.graph, live.sources, plan);
+				if (stats.addedChains || stats.mergedDuplicates) settleGraphLayout(graphStore);
+				return { ...stats, fingerprint: readScope().fingerprint };
+			});
+		} finally {
+			finishExtraction(id);
+		}
+	}
+
+	return { startExtraction, runExtraction, importNotes, reconcileSubject };
 }
 

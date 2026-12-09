@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { LEDGER_FILES, POSITIONS_FILE } from "../../config.ts";
-import type { GraphSnapshot, GraphViewNode } from "../core/contracts.ts";
+import type { GraphSnapshot, GraphViewNode, ProvenancePoint } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { graphSnapshot } from "../core/graph.ts";
@@ -12,6 +12,7 @@ import {
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { callCost } from "./pricing.ts";
+import { subjectSourceIndex } from "./subject-graph-sources.ts";
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
@@ -23,25 +24,43 @@ export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
 	const subjectsBySession = new Map<string, string>();
+	const files = stores.graphStore.readSources();
+	const subjectsByFile = subjectSourceIndex(stores.subjectStore.list(), files).byId;
 	const snapshot = graphSnapshot(stores, names, (id) => {
 		const chat = stores.chatStore.getChatSourceMetadata(id);
 		if (chat?.subjectId) subjectsBySession.set(id, chat.subjectId);
 		return chat?.title;
+	}, files);
+	if (!subjectsBySession.size && !subjectsByFile.size) return snapshot;
+	const subjectIdsOf = (points: readonly ProvenancePoint[]) => {
+		const ids = new Set<string>();
+		for (const { chatId } of points) {
+			const subjectId = subjectsBySession.get(chatId);
+			if (subjectId) ids.add(subjectId);
+			for (const id of subjectsByFile.get(chatId) ?? []) ids.add(id);
+		}
+		return [...ids].sort();
+	};
+	const subjectsByEndpoint = new Map<string, Set<string>>();
+	const chains = snapshot.chains.map((chain) => {
+		const subjectIds = subjectIdsOf(chain.provenance);
+		if (!subjectIds.length) return chain;
+		for (const id of [...chain.premises, chain.conclusion]) {
+			const subjects = subjectsByEndpoint.get(id) ?? new Set<string>();
+			for (const subjectId of subjectIds) subjects.add(subjectId);
+			subjectsByEndpoint.set(id, subjects);
+		}
+		return { ...chain, subjectIds };
 	});
-	if (!subjectsBySession.size) return snapshot;
 	const decorated = new Map<string, GraphViewNode>();
 	const nodes = snapshot.nodes.map((node) => {
-		const ids = new Set<string>();
-		for (const sessionId of snapshot.nodeSessions[node.id] ?? []) {
-			const subjectId = subjectsBySession.get(sessionId);
-			if (subjectId) ids.add(subjectId);
-		}
-		if (!ids.size) return node;
-		const viewNode = { ...node, subjectIds: [...ids].sort() };
+		const subjectIds = [...new Set([...subjectIdsOf(node.provenance), ...(subjectsByEndpoint.get(node.id) ?? [])])].sort();
+		if (!subjectIds.length) return node;
+		const viewNode = { ...node, subjectIds };
 		decorated.set(node.id, viewNode);
 		return viewNode;
 	});
-	return { ...snapshot, nodes, propositions: snapshot.propositions.map((node) => decorated.get(node.id) ?? node) };
+	return { ...snapshot, nodes, chains, propositions: snapshot.propositions.map((node) => decorated.get(node.id) ?? node) };
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

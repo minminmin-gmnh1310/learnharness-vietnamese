@@ -7,6 +7,7 @@ import { Home } from "../components/home.tsx";
 import { SessionRow } from "../components/sidebar.tsx";
 import { buildSubjectSessionGroups, SubjectSidebarSection } from "../components/subject-sidebar.tsx";
 import { SubjectWorkspace } from "../components/subject-workspace.tsx";
+import { graphSnapshots, sourceSnapshots } from "../components/graph-snapshots.ts";
 import { GraphCanvasRenderer } from "../components/graph-canvas.ts";
 import type { ChatListItem, GraphSnapshot, Subject } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
@@ -65,6 +66,43 @@ const graph: GraphSnapshot = {
 	nodeSessions: {}, clusters: [], positions: Object.fromEntries(nodes.map(({ id }, index) => [id, { x: index, y: index }])),
 };
 
+it("starts a Subject Graph sync, announces progress and warms both snapshots", async () => {
+	let finish!: (response: Response) => void;
+	const pending = new Promise<Response>((resolve) => { finish = resolve; });
+	const calls: string[] = [];
+	const refreshed = { ...graph, sessions: { refreshed: "Phiên vừa trích xuất" } };
+	const directory = { organization: { version: 1, folders: [], placements: {} }, sources: [] };
+	const f = await mountPluginChrome({ activate() {} }, <SubjectWorkspace subject={math} onClose={() => {}} onStart={() => {}} />, {
+		fetch: async (input, init) => {
+			calls.push(String(input));
+			if (input === "/api/subjects/sub_math/sync-graph") {
+				assert.equal(init?.method, "POST");
+				return pending;
+			}
+			if (input === "/api/graph") return Response.json(refreshed);
+			if (input === "/api/graph/sources") return Response.json(directory);
+			return new Response(null, { status: 404 });
+		},
+	});
+	try {
+		const dialog = document.querySelector('[role="dialog"][aria-label="Cài đặt môn học"]')!;
+		const button = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find(({ textContent }) => textContent === "Trích xuất & nối Graph")!;
+		await f.click(button);
+		assert.equal(button.disabled, true);
+		assert.match(dialog.querySelector('[role="status"]')?.textContent ?? "", /Đang trích xuất và nối Graph môn học/);
+		await act(async () => finish(Response.json({ summary: {
+			extractedSessions: 2, skippedSessions: 4, importedSources: 1, addedNodes: 3, addedChains: 4, mergedDuplicates: 1,
+			skippedFiles: [{ path: "D:/missing.pdf", reason: "missing", error: "Không tìm thấy tệp." }], issues: [],
+		} })));
+		assert.equal(button.disabled, false);
+		assert.match(dialog.querySelector('[role="status"]')?.textContent ?? "", /2 phiên, 1 tệp.*3 nút mới, 4 liên kết mới, 1 nút trùng đã gộp/);
+		assert.match(dialog.querySelector("details")?.textContent ?? "", /Không tìm thấy tệp/);
+		assert.deepEqual(calls, ["/api/subjects/sub_math/sync-graph", "/api/graph", "/api/graph/sources"]);
+		assert.equal(graphSnapshots.peek()?.sessions.refreshed, "Phiên vừa trích xuất");
+		assert.deepEqual(sourceSnapshots.peek(), directory);
+	} finally { await f.close(); }
+});
+
 async function choose(select: HTMLSelectElement, value: string) {
 	await act(async () => {
 		const option = Array.from(select.options).find((option) => option.value === value);
@@ -99,8 +137,15 @@ it("Home inherits the selected subject's study mode and lets the learner overrid
 it("switches Graph visibility by subject without refetching or feeding new canvas data", async (t) => {
 	let graphReads = 0;
 	let visible: ReadonlySet<string> | null = null;
+	let direct: ReadonlySet<string> | null = null;
+	const mathEdge = { from: "math", to: "shared" };
+	const physicsEdge = { from: "physics", to: "shared" };
+	const linked: GraphSnapshot = { ...graph, edges: [mathEdge, physicsEdge], chains: [
+		{ id: "arg_math", premises: [mathEdge.from], conclusion: mathEdge.to, createdAt: math.createdAt, provenance: [], subjectIds: [math.id] },
+		{ id: "arg_physics", premises: [physicsEdge.from], conclusion: physicsEdge.to, createdAt: math.createdAt, provenance: [], subjectIds: [physics.id] },
+	] };
 	const dataFeed = t.mock.method(GraphCanvasRenderer.prototype, "setData", () => {});
-	t.mock.method(GraphCanvasRenderer.prototype, "setVisible", (ids: ReadonlySet<string> | null) => { visible = ids; });
+	t.mock.method(GraphCanvasRenderer.prototype, "setVisible", (ids: ReadonlySet<string> | null, edges: ReadonlySet<string> | null) => { visible = ids; direct = edges; });
 	t.mock.method(GraphCanvasRenderer.prototype, "setSettings", () => {});
 	t.mock.method(GraphCanvasRenderer.prototype, "setRegionTuning", () => {});
 	t.mock.method(GraphCanvasRenderer.prototype, "setPhysicsTuning", () => {});
@@ -118,7 +163,7 @@ it("switches Graph visibility by subject without refetching or feeding new canva
 		},
 		fetch: async (input) => {
 			if (input === "/api/subjects") return Response.json({ subjects });
-			if (input === "/api/graph") { graphReads++; return Response.json(graph); }
+			if (input === "/api/graph") { graphReads++; return Response.json(linked); }
 			return new Response(null, { status: 404 });
 		},
 	});
@@ -130,10 +175,13 @@ it("switches Graph visibility by subject without refetching or feeding new canva
 		assert.ok(feeds > 0);
 		await choose(filter, math.id);
 		assert.deepEqual(visible, new Set(["math", "shared"]));
+		assert.deepEqual(direct, new Set(["math\0shared"]));
 		await choose(filter, physics.id);
 		assert.deepEqual(visible, new Set(["shared", "physics"]));
+		assert.deepEqual(direct, new Set(["physics\0shared"]));
 		await choose(filter, "");
 		assert.equal(visible, null);
+		assert.equal(direct, null);
 		assert.equal(graphReads, 1);
 		assert.equal(dataFeed.mock.callCount(), feeds);
 	} finally { await f.close(); }

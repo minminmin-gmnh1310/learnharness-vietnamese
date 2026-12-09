@@ -62,6 +62,7 @@ export async function saveSubjectDraft(id: string | undefined, draft: SubjectDra
 		? subjects.map((current) => current.id === subject.id ? subject : current)
 		: [...subjects, subject];
 	publish();
+	if (draft.sources !== undefined) window.dispatchEvent(new window.Event(SUBJECT_MEMBERSHIP_CHANGED));
 	return subject;
 }
 

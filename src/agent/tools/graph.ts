@@ -115,7 +115,9 @@ interface CandidateLookup {
  * audit's immutable queries. A new search cannot accidentally inherit an old
  * offset. Tokens are opaque, per-audit and stable when a request is repeated;
  * none of this suppresses previously returned records. */
-export function prepareAuditorReview(ctx: GraphToolContext, propositions: readonly CandidateProposition[] = []): {
+export function prepareAuditorReview(ctx: GraphToolContext, propositions: readonly CandidateProposition[] = [],
+	preferredIds?: ReadonlySet<string>, nodes?: ReturnType<typeof getGraph>["nodes"],
+): {
 	initialCandidates: AuditorCandidateBatch;
 	tools: Record<string, AgentTool<any>>;
 } {
@@ -140,7 +142,11 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 			if (!query || query.id !== request.id) throw new Error("Unknown cursor for this finding and audit. Start a fresh lookup without cursor.");
 			return query;
 		});
-		search ??= createPropositionCandidateSearch(getGraph(deps.graphStore).nodes);
+		if (!search) {
+			const ranked = createPropositionCandidateSearch(nodes ?? getGraph(deps.graphStore).nodes);
+			search = preferredIds?.size ? (finding, hints) => ranked(finding, hints).sort((a, b) =>
+				Number(preferredIds.has(b.node.id)) - Number(preferredIds.has(a.node.id))) : ranked;
+		}
 		const batch = propositionCandidateBatch(search, propositions, queries);
 		return {
 			matches: batch.matches.map((match, index) => {
