@@ -25,6 +25,7 @@ import { createClaudeCodeProvider } from "./claude-code/provider.ts";
 import { streamClaudeCode } from "./claude-code/stream.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
+import { streamOpenRouter, type OpenRouterOutputSettings } from "./openrouter-stream.ts";
 
 /** App identity is immutable and shared by Models and every native Agent.
  * Agent's default Pi attribution otherwise overrides the Models identity. */
@@ -215,7 +216,13 @@ function withGoogleSignatureGuard(
  *  key is resolved by pi-ai itself from the environment per request (the
  *  keys seam reflects file-saved keys into env), so the engine never
  *  hardcodes OpenRouter's. */
-export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined): PiEngine {
+export function piEngineForSpec(
+	spec: ResolvedModelSpec,
+	background: boolean | (() => boolean) = true,
+	lifecycle?: ChatGPTDispatchLifecycle,
+	cacheRetention?: () => CacheRetention | undefined,
+	openRouterOutput?: OpenRouterOutputSettings,
+): PiEngine {
 	const models: Models = piModels();
 	const nativeId = nativeSubscriptionId(spec.provider);
 	const registeredModel = spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
@@ -270,6 +277,9 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				);
 			}
 			const purpose = typeof background === "function" ? background : () => background;
+			if (spec.provider === "openrouter") {
+				return streamOpenRouter(models.streamSimple.bind(models), model, context, requestOptions, purpose(), openRouterOutput);
+			}
 			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
 			// message-thread fingerprint does not include that rotating credential.

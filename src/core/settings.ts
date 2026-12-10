@@ -342,6 +342,11 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export const STUDY_MODES = ["fast", "balanced", "deep"] as const;
 export type StudyMode = (typeof STUDY_MODES)[number];
 export const DEFAULT_STUDY_MODE: StudyMode = "balanced";
+export const OPENROUTER_MAX_OUTPUT_TOKENS = 16_384;
+
+export function isOpenRouterMaxOutputTokens(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= OPENROUTER_MAX_OUTPUT_TOKENS;
+}
 
 export function isStudyMode(value: unknown): value is StudyMode {
 	return STUDY_MODES.some((mode) => mode === value);
@@ -353,6 +358,8 @@ export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
 	studyMode?: StudyMode;
+	/** OpenRouter completion budget override. Absent uses the study mode. */
+	maxOutputTokens?: number;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -594,7 +601,7 @@ export interface UserSettings {
 export interface FactorySettings {
 	version: number;
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
-	general: Required<GeneralSettings>;
+	general: Required<Pick<GeneralSettings, "autoUpdate" | "studyMode">>;
 	dictation: Required<DictationSettings>;
 	appearance: {
 		theme: string;
@@ -677,6 +684,7 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
 	if (isStudyMode(raw.studyMode)) out.studyMode = raw.studyMode;
+	if (isOpenRouterMaxOutputTokens(raw.maxOutputTokens)) out.maxOutputTokens = raw.maxOutputTokens;
 	return out;
 }
 

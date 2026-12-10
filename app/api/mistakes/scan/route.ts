@@ -1,4 +1,4 @@
-import { ModelsNotConfiguredError, ProviderKeyMissingError } from "@/src/core";
+import { knownOpenRouterError, ModelsNotConfiguredError, ProviderKeyMissingError } from "@/src/core";
 import { scanMistakes, stores } from "@/src/server";
 
 export async function POST(req: Request) {
@@ -25,6 +25,8 @@ export async function POST(req: Request) {
 		if (error instanceof ModelsNotConfiguredError || error instanceof ProviderKeyMissingError) {
 			return Response.json({ ...error.envelope, created }, { status: 503 });
 		}
+		const openRouter = knownOpenRouterError(error);
+		if (openRouter) return Response.json({ error: openRouter.message, created }, { status: openRouter.status });
 		console.error("[mistakes] scan failed", error);
 		return Response.json({ error: "Mistake scan did not finish", created }, { status: 502 });
 	}

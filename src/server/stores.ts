@@ -43,6 +43,10 @@ export function effectiveSettings(): EffectiveSettings {
 	return resolveSettings(settingsStore.readSettings());
 }
 
+export function readOpenRouterMaxOutputTokens() {
+	return settingsStore.readSettings()?.general?.maxOutputTokens;
+}
+
 // Runtime policy is supplied at the composition root, never imported by agents.
 configureWorkerRequestAdmission(() => effectiveSettings().agent.workerRequestConcurrency);
 

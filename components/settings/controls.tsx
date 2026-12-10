@@ -254,6 +254,7 @@ export function CommitInput({
 	placeholder,
 	onCommit,
 	ariaLabel,
+	describedBy,
 	testid,
 	type = "text",
 	disabled,
@@ -269,6 +270,7 @@ export function CommitInput({
 	placeholder?: string;
 	onCommit: (next: string) => SettingsCommitResult;
 	ariaLabel: string;
+	describedBy?: string;
 	testid?: string;
 	type?: "text" | "number";
 	disabled?: boolean;
@@ -324,6 +326,7 @@ export function CommitInput({
 			defaultValue={initialValue}
 			placeholder={placeholder}
 			aria-label={ariaLabel}
+			aria-describedby={describedBy}
 			data-testid={testid}
 			disabled={disabled}
 			min={min}

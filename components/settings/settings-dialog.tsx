@@ -38,6 +38,8 @@ import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import {
 	CURRENT_SETTINGS_VERSION,
+	isOpenRouterMaxOutputTokens,
+	OPENROUTER_MAX_OUTPUT_TOKENS,
 	resolveExpandByDefault,
 	resolveStudyMode,
 	type AppearanceSettings,
@@ -48,7 +50,7 @@ import {
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
-import { SettingsSection } from "./controls.tsx";
+import { CommitInput, SettingsSection } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
 import { BackupSettings } from "./backup-settings.tsx";
 import { StudyModeSelect } from "@/components/study-mode-control";
@@ -375,6 +377,16 @@ export function SettingsDialogBody({
 		void result.finally(() => {
 			if (authority.generalWrite === result) authority.generalWrite = undefined;
 		});
+		return result;
+	}
+
+	function saveMaxOutputTokens(draft: string) {
+		const value = draft === "" ? undefined : Number(draft);
+		if (value !== undefined && !isOpenRouterMaxOutputTokens(value)) {
+			setError("Số token đầu ra tối đa phải là số nguyên từ 1 đến 16.384.");
+			return false;
+		}
+		return updateGeneral({ maxOutputTokens: value });
 	}
 
 	async function deletePromptOverride(path: string, remove: () => Promise<boolean>) {
@@ -527,6 +539,26 @@ export function SettingsDialogBody({
 											onChange={(studyMode) => updateGeneral({ studyMode })}
 										/>
 									</label>
+									<div className="px-3 py-2">
+										<label className="flex items-center justify-between gap-3 text-sm">
+											Số token đầu ra tối đa (OpenRouter)
+											<CommitInput
+												ariaLabel="Số token đầu ra tối đa (OpenRouter)"
+												describedBy="openrouter-output-tokens-help"
+												value={String(record.general?.maxOutputTokens ?? "")}
+												placeholder="Tự động"
+												type="number"
+												min={1}
+												max={OPENROUTER_MAX_OUTPUT_TOKENS}
+												step={1}
+												onCommit={saveMaxOutputTokens}
+											/>
+										</label>
+										<p id="openrouter-output-tokens-help" className="mt-1 text-xs text-muted-foreground">
+											Để trống để dùng mức của chế độ học: Học nhanh 4.096, Học cân bằng 8.192, Học sâu 16.384.
+											Các tác vụ chạy nền dùng tối đa 4.096 token.
+										</p>
+									</div>
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) =>

@@ -6,6 +6,7 @@ import { parseHTML } from "linkedom";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type CloseOutcome, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { SettingsDialogProvider, useSettingsDialog } from "../components/settings/settings-dialog.tsx";
+import { BACKUP_DEFAULTS } from "../src/core/backup-settings.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 let root: Root | undefined;
@@ -40,6 +41,7 @@ function fixture() {
 		if (String(input) === "/api/settings/prompts") return Response.json({ prober: [], teacher: [], practice: [] });
 		if (String(input) === "/api/models") return Response.json({ models: [], slots: {}, providers: [] });
 		if (String(input) === "/api/search") return Response.json({ available: false });
+		if (String(input) === "/api/backup/status") return Response.json({ settings: BACKUP_DEFAULTS, snapshots: [], directoryAvailable: false, running: false });
 		return Response.json({});
 	};
 	let controller!: InteractionLayersController;
@@ -84,6 +86,17 @@ afterEach(async () => {
 	await act(async () => root?.unmount()); root = undefined;
 	await new Promise(resolve => setTimeout(resolve, 5));
 	restore?.(); restore = undefined; globalThis.fetch = originalFetch;
+});
+
+it("General Settings describes the blank OpenRouter output budget and its bounds", async () => {
+	const f = fixture(); await f.mount(); await f.open("general");
+	const field = byTest("section-general").querySelector<HTMLInputElement>('input[aria-label="Số token đầu ra tối đa (OpenRouter)"]');
+	assert.ok(field);
+	assert.equal(field.value, "");
+	assert.equal(field.placeholder, "Tự động");
+	assert.equal(field.getAttribute("max"), "16384");
+	const help = document.getElementById(field.getAttribute("aria-describedby")!);
+	assert.match(help?.textContent ?? "", /Học nhanh 4\.096, Học cân bằng 8\.192, Học sâu 16\.384/);
 });
 
 it("Settings remains painted, mounted and stateful beneath a child; one Escape restores only Settings", async () => {

@@ -12,13 +12,13 @@ import {
 } from "../core/side-chat.ts";
 import { collectCitations } from "../core/citations.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
-import { resolveSideQuestionSpec } from "../core/settings-resolution.ts";
+import { resolveSideQuestionSpec, resolveStudyMode } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../core/settings.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { usageWasAdmitted } from "../agent/subscription-request-cycle.ts";
 import { composeSideChatInstructions, streamSideAnswer } from "../agent/side-chat.ts";
-import { effectiveSettings, stores } from "./stores.ts";
+import { effectiveSettings, readOpenRouterMaxOutputTokens, stores } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
@@ -273,7 +273,8 @@ async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Res
 	try {
 		let denied = false;
 		const engine = piEngineForSpec(spec, false, { captured() {}, beforeDispatch() {}, noDispatch() { denied = true; } },
-			() => stores.settingsStore.readSettings()?.models?.strong?.cacheRetention);
+			() => stores.settingsStore.readSettings()?.models?.strong?.cacheRetention,
+			{ studyMode: resolveStudyMode(record.settings), readMaxOutputTokens: readOpenRouterMaxOutputTokens });
 		return { ...engine, sideUsageAdmitted: () => !denied };
 	} catch { return Response.json({ error: "The selected model is unavailable." }, { status: 503 }); }
 }

@@ -33,7 +33,7 @@ import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, C
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
-import { isGraphExtractionLanguage, isNotesExtractionConcurrency, isStudyMode, normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
+import { isGraphExtractionLanguage, isNotesExtractionConcurrency, isOpenRouterMaxOutputTokens, isStudyMode, normalizeBaseUrl, OPENROUTER_MAX_OUTPUT_TOKENS, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -109,6 +109,12 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 			return { ok: false, error: "autoUpdate must be a boolean" };
 		}
 		settings.autoUpdate = raw.autoUpdate;
+	}
+	if (raw.maxOutputTokens !== undefined) {
+		if (!isOpenRouterMaxOutputTokens(raw.maxOutputTokens)) {
+			return { ok: false, error: `Số token đầu ra tối đa phải là số nguyên từ 1 đến ${OPENROUTER_MAX_OUTPUT_TOKENS}.` };
+		}
+		settings.maxOutputTokens = raw.maxOutputTokens;
 	}
 	return { ok: true, settings };
 }

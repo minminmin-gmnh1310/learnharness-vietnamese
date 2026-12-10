@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type, type Static, type TSchema } from "typebox";
+import { knownOpenRouterError } from "../../core/openrouter-errors.ts";
 import { toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import {
@@ -777,6 +778,8 @@ export function formatExtractionError(err: unknown): string {
 	if (err instanceof ModelsNotConfiguredError) return err.envelope.error;
 	if (err instanceof ProviderKeyMissingError) return err.envelope.error;
 	if (err instanceof ExtractionStageUnavailableError) return err.message;
+	const openRouter = knownOpenRouterError(err);
+	if (openRouter) return openRouter.message;
 	const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
 	if (/background use (?:is off|disabled)/i.test(raw)) {
 		return "Extraction requires background use. Enable it for the selected connection in Providers.";
