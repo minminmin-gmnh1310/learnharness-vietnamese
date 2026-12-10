@@ -484,6 +484,9 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							default: {
 								// Built-in presentation stays authoritative; plugin renderers
 								// extend only the generic native-tool fallback slot.
+								if (part.type === "tool-conclude" && anchors[pi]) {
+									return <div key={pi} id={anchors[pi]}><ToolPartRenderer part={part} /></div>;
+								}
 								if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
 								return null;
 							}
@@ -653,7 +656,8 @@ export function Chat({
 	const revealMessage = useCallback((id: string) => {
 		const partId = sourceTextParts.get(id);
 		const index = messages.findIndex((message) => (message.role === "user" && message.id === id)
-			|| message.parts.some((part) => part.answerMessageId === id || (partId !== undefined && part.type === "text" && part.id === partId)));
+			|| message.parts.some((part) => part.answerMessageId === id || (part.type === "tool-conclude" && part.sourceMessageId === id)
+				|| (partId !== undefined && part.type === "text" && part.id === partId)));
 		if (index >= 0) setWindowStart((start) => Math.min(start, index));
 	}, [messages, sourceTextParts]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
@@ -2095,6 +2099,7 @@ export function Chat({
 							{messages.slice(visibleFrom).map((m, index) => {
 								const mi = visibleFrom + index;
 								const anchors: Record<number, string> = {};
+								const conclusionAnchors = new Set<string>();
 								const problemSnapshots: Record<number, ReturnType<typeof pluginProblemById>> = {};
 								const rowMalformed: Record<number, ReturnType<typeof malformedQuestionsOf>[number]> = {};
 								const sideButtons: Record<number, { id: string; hasHistory: boolean }> = {};
@@ -2108,6 +2113,10 @@ export function Chat({
 									if (part.type === "text") {
 										const sourceId = textPartMessageId(part.id);
 										if (sourceId && sourceTextParts.get(sourceId) === part.id) anchors[pi] = messageAnchorId(sourceId);
+									} else if (part.type === "tool-conclude" && part.sourceMessageId && !sourceTextParts.has(part.sourceMessageId)
+										&& !conclusionAnchors.has(part.sourceMessageId)) {
+										anchors[pi] = messageAnchorId(part.sourceMessageId);
+										conclusionAnchors.add(part.sourceMessageId);
 									} else if (part.type === "data-plugin-problem-submission") {
 										const submitted = readPluginProblemSubmission(part.data);
 										if (submitted) problemSnapshots[pi] = pluginProblemById(nativeMessages, submitted.problemId);

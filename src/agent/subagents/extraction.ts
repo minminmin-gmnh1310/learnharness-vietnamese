@@ -31,8 +31,7 @@ import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type Gr
 import type { GraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
-import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
-import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
+import { batchRuns, coverageOf, coverageSlots, practiceReveals, type CoverageSlot } from "../../core/coverage.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
 import { createPropositionCandidateSearch } from "../../core/proposition-candidates.ts";
@@ -122,29 +121,14 @@ import { reviewSubjectGraph } from "./subject-reconciler.ts";
  * it.
  */
 
-/** The whole-record view (used by callers that render a full session;
- *  the pipeline itself batches). TEACHER PROSE ONLY (owner, 2026-09-28),
- *  passages labeled with their message ids (2026-10-13).
- */
+/** The whole-record view, using the same anchored passages as the batches. */
 export function transcriptView(record: ChatRecord): string {
-	return proseView(record.messages, record.title);
+	return proseView(coverageSlots(record.messages, record.kind === "practice" ? practiceReveals(record.messages) : undefined), record.title);
 }
 
-/** The extraction view under the teacher-prose ruling (owner, 2026-09-28):
- *  ONLY learner-facing teacher prose (text or send_to_user) — no learner
- *  messages, thinking, other tool calls/results, or quiz blocks — labeled with
- *  its ACTUAL message id (owner, 2026-10-13): the view lines ARE
- *  core/coverage.ts messageViewLines ("TEACHER [id] text"), the exact
- *  lines the coverage fingerprints hash, so the extractor can anchor
- *  every proposition to the passage it came from (the session submit's
- *  required messageId). The shared markdown engine stays reserved for the
- *  future user-facing export. */
-function proseView(
-	messages: ReadonlyArray<LhMessage>,
-	title?: string,
-	failedOutputCalls: ReadonlySet<string> = failedOutputCallIds(messages),
-): string {
-	const lines = messages.flatMap((message) => messageViewLines(message, message.id, failedOutputCalls));
+/** Preserve the exact lines used to compute coverage, including message IDs. */
+function proseView(slots: readonly CoverageSlot[], title?: string): string {
+	const lines = slots.flatMap((slot) => slot.lines);
 	const head = title && title.length > 0 ? `# ${title}\n\n` : "";
 	return head + lines.join("\n\n");
 }
@@ -941,10 +925,10 @@ export class SubjectReconciliationRetryError extends Error {}
 export interface ExtractionPipeline {
 	/** Prepare, validate readiness, and register ONE chat extraction run
 	 *  before handing off batch execution asynchronously. */
-	startExtraction(chatId: string): Promise<StartChatExtractionResult>;
+	startExtraction(chatId: string, options?: { background?: boolean }): Promise<StartChatExtractionResult>;
 	/** Extract + audit + merge ONE chat. Single-flight per chat; resolves to
 	 *  the merger's append stats (or throws — no checkpoint on failure). */
-	runExtraction(chatId: string): Promise<EmissionStats>;
+	runExtraction(chatId: string, options?: { background?: boolean }): Promise<EmissionStats>;
 	/** The format-agnostic front door (2026-09-13): run the same pipeline
 	 *  over ONE raw notes file. The source id is deterministic per file
 	 *  path, so re-importing the same file re-runs extraction against the
@@ -1405,13 +1389,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		chatId: string;
 		title: string | undefined;
 		covered: ReturnType<typeof coverageOf>;
-		failedOutputCalls: ReadonlySet<string>;
+		background: boolean;
 		chunkTokens: number;
 		extractionLanguage: GraphExtractionLanguage;
 		batches: ReturnType<typeof batchRuns>;
 		t0: number;
 	}): Promise<EmissionStats> {
-		const { chatId, title, covered, failedOutputCalls, chunkTokens, extractionLanguage, batches, t0 } = params;
+		const { chatId, title, covered, background, chunkTokens, extractionLanguage, batches, t0 } = params;
 		try {
 			console.info(
 				`[extraction ${chatId}] pipeline start — ${covered.uncoveredTokens} uncovered tok, ` +
@@ -1429,11 +1413,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 						value: await runJob({ id: chatId, kind: "chat", part }, async (jobKey) => {
 							// Same teacher-prose projection as coverage: exact message IDs
 							// from THIS batch are the only accepted session anchors.
-							const messages = batch.map((slot) => slot.message);
-							const view = proseView(messages, title, failedOutputCalls);
-							const batchIds = new Set(
-								messages.filter((m) => messageViewLines(m, m.id, failedOutputCalls).length > 0).map((m) => m.id),
-							);
+							const view = proseView(batch, title);
+							const batchIds = new Set(batch.filter((slot) => slot.tokens > 0).map((slot) => slot.message.id));
 							setPhase(jobKey, "extracting", "chat", undefined, part);
 							const findings = await extract(jobKey, chatId, extractionLanguage, view, batchIds);
 							// Audit through merge is one process-wide critical section.
@@ -1476,7 +1457,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				(r): r is PromiseRejectedResult =>
 					r.status === "rejected" && !(r.reason instanceof Error && r.reason.name === "AbortError"),
 			);
-			if (nonAbortFailures.length > 0 && chatStore.getChat(chatId)) {
+			if (!background && nonAbortFailures.length > 0 && chatStore.getChat(chatId)) {
 				const reasonText = formatExtractionError(nonAbortFailures[0]!.reason);
 				const summary =
 					settled.some((r) => r.status === "fulfilled")
@@ -1490,7 +1471,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			);
 			return stats;
 		} catch (err) {
-			if (!(err instanceof Error && err.name === "AbortError") && chatStore.getChat(chatId)) {
+			if (!background && !(err instanceof Error && err.name === "AbortError") && chatStore.getChat(chatId)) {
 				setExtractionError(chatId, formatExtractionError(err));
 			}
 			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
@@ -1502,7 +1483,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		}
 	}
 
-	async function startExtraction(chatId: string): Promise<StartChatExtractionResult> {
+	async function startExtraction(chatId: string, { background = false }: { background?: boolean } = {}): Promise<StartChatExtractionResult> {
 		if (inFlight.has(chatId)) return { status: "already_running" };
 		inFlight.add(chatId);
 		const t0 = performance.now();
@@ -1512,7 +1493,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			let record = chatStore.getChat(chatId);
 			if (!record) return { status: "not_found" };
 			clearExtractionError(chatId);
-			let covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
+			const readCoverage = (chat: ChatRecord) => coverageOf(chat.messages, graphStore.readCoverage(), chatId,
+				chat.kind === "practice" ? practiceReveals(chat.messages) : undefined);
+			let covered = readCoverage(record);
 			if (covered.uncovered.length === 0) return { status: "nothing_uncovered" };
 
 			// Catalog hydration can await the provider connection. Hold source
@@ -1527,11 +1510,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				record = chatStore.getChat(chatId);
 				if (!record) return { status: "not_found" };
 				if (preparing.controller.signal.aborted) return { status: "cancelled" };
-				covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
+				covered = readCoverage(record);
 				if (covered.uncovered.length === 0) return { status: "nothing_uncovered" };
 			}
 			refuseIfStagesUnready();
-			const failedOutputCalls = failedOutputCallIds(record.messages);
 			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
 			const batches = batchRuns(covered.slots, covered.uncovered, chunkTokens);
 			if (batches.length === 0) return { status: "nothing_uncovered" };
@@ -1551,7 +1533,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				chatId,
 				title: record.title,
 				covered,
-				failedOutputCalls,
+				background,
 				chunkTokens,
 				extractionLanguage,
 				batches,
@@ -1561,7 +1543,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		} catch (err) {
 			if (preparing?.controller.signal.aborted) return { status: "cancelled" };
 			if (!(err instanceof ModelsNotConfiguredError) && !(err instanceof ProviderKeyMissingError)) {
-				if (chatStore.getChat(chatId)) {
+				if (!background && chatStore.getChat(chatId)) {
 					setExtractionError(chatId, formatExtractionError(err));
 				}
 				console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
@@ -1576,8 +1558,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		}
 	}
 
-	async function runExtraction(chatId: string): Promise<EmissionStats> {
-		const started = await startExtraction(chatId);
+	async function runExtraction(chatId: string, options?: { background?: boolean }): Promise<EmissionStats> {
+		const started = await startExtraction(chatId, options);
 		if (started.status === "not_found") {
 			const err = new Error(`Chat not found: ${chatId}`);
 			console.error(`[extraction ${chatId}] pipeline failed:`, err);

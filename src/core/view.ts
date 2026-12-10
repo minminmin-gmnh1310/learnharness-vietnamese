@@ -301,6 +301,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					// time — a record fold, enriched here so the card renders pure.
 					if (block.name === PRACTICE_CONCLUDE_TOOL) {
 						part.reveal = modelSolutionForConclude(messages, block.id);
+						if (completedConclusions.has(block.id)) part.sourceMessageId = m.id;
 						const posed = problemInputForConclude(messages, block.id);
 						part.problemInput = !posed || completedConclusions.has(block.id) || part.state === "output-available"
 							? posed : publicPracticePose(posed);

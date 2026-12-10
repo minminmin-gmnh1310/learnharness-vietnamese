@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
+import { Button } from "@/components/ui/button";
 import type { ChatDeleteMode, ChatListItem, FolderDeletionScope } from "@/src/core";
 
 /** The graph-traces checkbox copy (owner, 2026-09-24 flow rework — was
@@ -52,99 +53,55 @@ export function folderDeleteCopy(input: { sessions: number; subfolders: number; 
 	};
 }
 
-/**
- * Session deletion (wave 6 chunk A; owner flow rework 2026-09-24) — THE
- * destructive-confirmation surface, portaled z-50 like the setup dialog,
- * now in the node dialog's shape (the two must read as one design):
- *
- *   - red title "Delete session?" in the abort-turn look (owner, 2026-10-13
- *     polish: text-sm font-semibold JetBrains Mono via the UI default —
- *     the serif display title is gone), the session name below it in
- *     JetBrains Mono at normal text-sm size (was sized-up text-lg), no
- *     code-block chrome;
- *   - ONE unchecked-by-default checkbox "Also remove its graph traces"
- *     (unchecked = preserve-graph: the session record, its jobs, and its
- *     extraction bookkeeping die; the graph keeps every contribution.
- *     checked = delete-nodes: the session's ledger traces go too);
- *   - a bottom row Cancel + destructive-red Delete, exactly the node
- *     dialog's pair.
- *
- * Retryable failures render honestly with a Try-again: 409 turn_in_flight /
- * jobs_running ("wait for running work") and 503 extraction_winding_down
- * ("in a moment") both clear on their own — the server's error line is
- * already written for the user; we show it verbatim. Try-again is just
- * Delete pressed again — the mode re-derives from the checkbox.
- */
-export function DeleteSessionDialog({
-	chat,
-	onClose,
-	onDeleted,
-}: {
-	/** The session up for deletion; null = closed. */
+export function DeleteSessionDialog({ chat, onClose, onDeleted }: {
 	chat: Pick<ChatListItem, "id" | "title"> | null;
 	onClose: () => void;
-	/** Success path — the sidebar owns navigation + list patching. */
-	onDeleted: (id: string, mode: ChatDeleteMode, graphRevision: number) => void;
+	onDeleted: (id: string) => void;
 }) {
-	const [traces, setTraces] = useState(false);
+	if (!chat) return null;
+	return <MoveToTrashDialog key={chat.id} chat={chat} onClose={onClose} onDeleted={onDeleted} />;
+}
+
+function MoveToTrashDialog({ chat, onClose, onDeleted }: {
+	chat: Pick<ChatListItem, "id" | "title">;
+	onClose: () => void;
+	onDeleted: (id: string) => void;
+}) {
 	const [busy, setBusy] = useState(false);
-	// Retry IS pressing Delete again: the mode always derives from the
-	// checkbox's current state (a toggle between failure and retry is a
-	// change of intent, honored as such — the checkbox is disabled while
-	// busy, so no mid-flight switches).
-	const [failure, setFailure] = useState<{ code: string; error: string } | null>(null);
-
-	// Fresh state per session: closing resets, opening a new chat starts clean.
-	useEffect(() => {
-		if (!chat) {
-			setTraces(false);
-			setBusy(false);
-			setFailure(null);
-		}
-	}, [chat]);
-
+	const [error, setError] = useState("");
 	const run = async () => {
-		if (!chat || busy) return;
-		const mode: ChatDeleteMode = traces ? "delete-nodes" : "preserve-graph";
+		if (busy) return;
 		setBusy(true);
-		setFailure(null);
+		setError("");
 		try {
-			const res = await fetch(`/api/chats/${chat.id}?mode=${mode}`, { method: "DELETE" });
-			const body = (await res.json()) as {
-				ok?: boolean;
-				error?: string;
-				code?: string;
-				graphRevision?: number;
-			};
-			if (!res.ok) {
-				// 409 (turn/jobs running) and 503 (extraction winding down) are
-				// both retryable — keep the dialog open, show the server's line.
-				setFailure({ code: body.code ?? "error", error: body.error ?? `Delete failed (${res.status})` });
-				setBusy(false);
-				return;
+			const response = await fetch(`/api/chats/${encodeURIComponent(chat.id)}`, { method: "DELETE" });
+			if (!response.ok) {
+				const { error } = await response.json() as { error?: string };
+				throw new Error(error ?? "Không chuyển được phiên vào thùng rác.");
 			}
-			onDeleted(chat.id, mode, body.graphRevision ?? 0);
-		} catch {
-			setFailure({ code: "network", error: "Delete failed — network error. Try again." });
+			onDeleted(chat.id);
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : "Không chuyển được phiên vào thùng rác.");
 			setBusy(false);
 		}
 	};
 
-	if (!chat) return null;
-
-	return <DeleteSessionBody
-				chat={chat}
-				traces={traces}
-				busy={busy}
-				failure={failure}
-				onTraces={(next) => setTraces(next)}
-				onClose={onClose}
-				onRun={() => void run()}
-				renderFrame={(frame) => <HostDialog open frame={frame} onClose={() => {
-					if (busy) return "blocked";
-					onClose(); return "closed";
-				}} backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}>{frame.props.children}</HostDialog>}
-			/>;
+	return <HostDialog open aria-label="Chuyển vào thùng rác" onClose={() => {
+		if (busy) return "blocked";
+		onClose(); return "closed";
+	}} backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
+		frame={<section data-testid="delete-session-dialog" className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl" />}>
+		<h2 className="text-sm font-semibold">Chuyển phiên vào thùng rác?</h2>
+		<p className="mt-1.5 text-sm">{chat.title}</p>
+		<p className="mt-2 text-sm text-muted-foreground">Bạn có thể khôi phục phiên trong vòng 30 ngày.</p>
+		{error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+		<div className="mt-4 flex justify-end gap-2">
+			<Button data-testid="delete-cancel" variant="ghost" disabled={busy} onClick={onClose}>Hủy</Button>
+			<Button data-testid="delete-confirm" variant="outline" disabled={busy} onClick={() => void run()}>
+				{busy ? "Đang chuyển…" : "Chuyển vào thùng rác"}
+			</Button>
+		</div>
+	</HostDialog>;
 }
 
 /** The dialog's pure body — exported for SSR pins (the settings-dialog /

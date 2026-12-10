@@ -6,7 +6,7 @@ import {
 	isChatExtractionRunning,
 } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
-import { coverageOf } from "../core/coverage.ts";
+import { coverageOf, practiceReveals } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import { titleFromPrompt } from "../core/contracts.ts";
 import { graphRevision } from "./graph.ts";
@@ -15,6 +15,8 @@ import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
+import { compactionInFlight } from "./compaction.ts";
+import { emit } from "../core/events.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -76,7 +78,7 @@ export type ChatDeleteOutcome =
  *      nothing merged.
  */
 export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, { status: 409 }> | null {
-	if (isTurnRunning(chatId)) {
+	if (isTurnRunning(chatId) || compactionInFlight(chatId)) {
 		return {
 			ok: false,
 			status: 409,
@@ -100,6 +102,58 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 		};
 	}
 	return null;
+}
+
+export async function trashChatSession(chatId: string) {
+	const missing = { ok: false, status: 404, code: "not_found", error: "Không tìm thấy phiên học." } as const;
+	if (!stores.chatStore.getChat(chatId)) return missing;
+	const settled = await settleChatsForDeletion([chatId]);
+	if (settled) return settled.failure;
+	const blocker = runningWorkBlocker(chatId);
+	if (blocker) return blocker;
+	if (isChatExtractionRunning(chatId)) {
+		return { ok: false, status: 503, code: "extraction_winding_down", error: "Trích xuất đang dừng. Hãy thử lại." } as const;
+	}
+	if (!stores.chatStore.trashChat(chatId)) return missing;
+	sideChats.stopAll(chatId);
+	clearTurnFailure(chatId);
+	clearExtractionError(chatId);
+	emit("sources-changed", {});
+	return { ok: true } as const;
+}
+
+const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function permanentlyDeleteTrashedSession(id: string): boolean {
+	if (!stores.chatStore.listTrash().some((chat) => chat.id === id)) return false;
+	deleteChatTraces(stores.graphStore, id, "preserve-graph");
+	stores.jobStore.deleteJobsForChat(id);
+	discardChatDeliveries(id);
+	return stores.chatStore.deleteTrashedChat(id);
+}
+
+export function listTrashedSessions(now = Date.now()) {
+	const subjects = new Map(stores.subjectStore.list().map(({ id, name }) => [id, name]));
+	return stores.chatStore.listTrash().flatMap((chat) => {
+		if (Date.parse(chat.deletedAt) <= now - TRASH_RETENTION_MS) {
+			try { permanentlyDeleteTrashedSession(chat.id); }
+			catch (error) { console.error(`[trash ${chat.id}] expiration failed:`, error); }
+			return [];
+		}
+		const subjectName = chat.subjectId ? subjects.get(chat.subjectId) : undefined;
+		return [{ ...chat, subjectName }];
+	});
+}
+
+export function restoreTrashedSession(id: string): boolean {
+	if (!listTrashedSessions().some((chat) => chat.id === id)) return false;
+	const restored = stores.chatStore.restoreTrashedChat(id, (subjectId) => stores.subjectStore.get(subjectId) !== null);
+	if (restored) emit("sources-changed", {});
+	return restored;
+}
+
+export function emptyChatTrash(): number {
+	return stores.chatStore.listTrash().reduce((count, { id }) => count + Number(permanentlyDeleteTrashedSession(id)), 0);
 }
 
 export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
@@ -221,7 +275,7 @@ export function sessionCoverage(chatId: string): SessionCoverage | null {
 	const entries = stores.graphStore.readCoverage();
 	// Wave B: the record is native history — coverage reads through the
 	// projection (same view the extraction pipeline folds).
-	const cov = coverageOf(record.messages, entries, chatId);
+	const cov = coverageOf(record.messages, entries, chatId, record.kind === "practice" ? practiceReveals(record.messages) : undefined);
 	let lastFoldedAt: string | null = null;
 	for (const entry of entries) {
 		if (entry.chatId !== chatId) continue;

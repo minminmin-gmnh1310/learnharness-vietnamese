@@ -60,6 +60,7 @@ import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, triggerMistakeCapture, TurnPersistenceError } from "./turn-service.ts";
+import { buildSubjectMemory } from "./subject-memory.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
@@ -403,10 +404,11 @@ export async function handleChatInput(
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
 	const studyMode = resolveStudyMode(record.settings);
 	const subject = record.subjectId ? stores.subjectStore.get(record.subjectId) : null;
+	const subjectMemory = record.kind === "practice" ? undefined : buildSubjectMemory(stores, chatId, subject);
 	const mistakes = record.kind === "practice" ? practiceMistakes(record.mistakeIds) : undefined;
 	const practicePedagogy = record.kind === "practice" ? practicePedagogyState(record.messages, record.settings, record.mistakeIds?.length,
 		input.type === "text" || input.type === "thinking" ? input.text : undefined) : undefined;
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher", undefined, studyMode, subject, mistakes, practicePedagogy).length / 4);
+	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher", undefined, studyMode, subject, mistakes, practicePedagogy, subjectMemory).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -769,6 +771,7 @@ export async function handleChatInput(
 		promptSwitches: effective.agent.prompts,
 		studyMode,
 		subject,
+		subjectMemory,
 		mistakes,
 		practicePedagogy,
 	};
@@ -934,16 +937,14 @@ export async function handleChatInput(
 						steps,
 					});
 				}
-				// GRAPH GATE (settings-storage wave, 2026-09-19): the write channel —
-				// extraction, its auditor — dies with the master switch.
-				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
-				// no extraction, no graph, no coverage (v1: the session itself
-				// is the deliverable).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
-					// Fresh per-turn read of the graph section's chunk budget
-					// (extraction-UX redesign, 2026-09-24): the trigger compares
-					// against it and the pipeline's batches share it.
-					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
+				if (process.env.NODE_ENV !== "test" && !isAborted && (!requestCycle || requestCycle.dispatched)) {
+					triggerExtraction(stores, extraction, chatId, {
+						completed: stamped,
+						enabled: () => {
+							const { graph } = effectiveSettings();
+							return extractionEnabled(graph) && graph.autoExtractEnabled;
+						},
+					});
 				}
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
@@ -1002,7 +1003,8 @@ export async function handleChatInput(
 							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher", undefined,
 								resolveStudyMode(freshRecord.settings), freshSubject,
 								freshRecord.kind === "practice" ? practiceMistakes(freshRecord.mistakeIds) : undefined,
-								freshRecord.kind === "practice" ? practicePedagogyState(freshRecord.messages, freshRecord.settings, freshRecord.mistakeIds?.length) : undefined).length / 4),
+								freshRecord.kind === "practice" ? practicePedagogyState(freshRecord.messages, freshRecord.settings, freshRecord.mistakeIds?.length) : undefined,
+								freshRecord.kind === "practice" ? undefined : buildSubjectMemory(stores, chatId, freshSubject)).length / 4),
 						};
 					}, chatId);
 			},

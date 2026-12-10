@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
-import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
+import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TrashedChatSummary, TurnUsage } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
@@ -27,6 +27,77 @@ const metadataCache = createFileCache<{
 	summary: ChatSummary | null;
 	extractions: ExtractionRunUsage[] | undefined;
 } | null>();
+
+const trashDir = path.join(/* turbopackIgnore: true */ PATHS.data, "trash", "chats");
+const trashCache = createFileCache<TrashedChatSummary | null>();
+
+function trashFiles() {
+	try {
+		return fs.readdirSync(/* turbopackIgnore: true */ trashDir, { withFileTypes: true }).flatMap((entry) => {
+			const match = entry.isFile() && /^(\d{13})_([A-Za-z0-9_-]+)\.json$/.exec(entry.name);
+			return match ? [{ id: match[2]!, at: Number(match[1]), file: path.join(trashDir, entry.name) }] : [];
+		});
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+}
+
+function listTrash(): TrashedChatSummary[] {
+	return trashFiles().sort((a, b) => b.at - a.at).flatMap(({ id, at, file }) => {
+		const entry = trashCache.read(file, () => {
+			const record = readChat(id, file);
+			return record && { id, title: record.title, subjectId: record.subjectId ?? null, deletedAt: new Date(at).toISOString() };
+		});
+		return entry ? [{ ...entry }] : [];
+	});
+}
+
+function trashChat(id: string, at = Date.now()): boolean {
+	if (!getChat(id)) return false;
+	const from = chatFile(id);
+	fs.mkdirSync(trashDir, { recursive: true });
+	const to = path.join(trashDir, `${at}_${id}.json`);
+	if (fs.existsSync(to)) throw new Error("Trash already contains this session.");
+	fs.renameSync(from, to);
+	metadataCache.invalidate(from);
+	trashCache.invalidate(to);
+	removeLeftoverTemps(from);
+	emit("chats-changed", {});
+	return true;
+}
+
+function restoreTrashedChat(id: string, hasSubject: (id: string) => boolean): boolean {
+	const entry = trashFiles().find((candidate) => candidate.id === id);
+	if (!entry) return false;
+	const record = readChat(id, entry.file);
+	if (!record) return false;
+	const file = chatFile(id);
+	if (fs.existsSync(file)) throw new Error("An active session already has this ID.");
+	const detach = record.subjectId && !hasSubject(record.subjectId);
+	fs.mkdirSync(PATHS.chats, { recursive: true });
+	fs.renameSync(entry.file, file);
+	try {
+		if (detach) writeChat({ ...record, subjectId: null });
+	} catch (error) {
+		fs.renameSync(file, entry.file);
+		throw error;
+	} finally {
+		trashCache.invalidate(entry.file);
+		metadataCache.invalidate(file);
+	}
+	emit("chats-changed", {});
+	return true;
+}
+
+function deleteTrashedChat(id: string): boolean {
+	const entry = trashFiles().find((candidate) => candidate.id === id);
+	if (!entry) return false;
+	fs.unlinkSync(entry.file);
+	trashCache.invalidate(entry.file);
+	emit("chats-changed", {});
+	return true;
+}
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -279,6 +350,10 @@ export const chatStore = {
 	createChat,
 	getChat,
 	listChats,
+	listTrash,
+	trashChat,
+	restoreTrashedChat,
+	deleteTrashedChat,
 	getChatSourceMetadata(id: string) {
 		const metadata = chatMetadata(id);
 		return metadata ? { title: metadata.title, subjectId: metadata.subjectId } : undefined;
@@ -295,6 +370,10 @@ export const chatStore = {
 	appendExtractionUsage,
 	updateSideChats,
 } satisfies ChatStore & {
+	listTrash: typeof listTrash;
+	trashChat: typeof trashChat;
+	restoreTrashedChat: typeof restoreTrashedChat;
+	deleteTrashedChat: typeof deleteTrashedChat;
 	getChatSourceMetadata(id: string): { title: string; subjectId: string | null } | undefined;
 	getChatExtractions(id: string): ExtractionRunUsage[] | undefined;
 };

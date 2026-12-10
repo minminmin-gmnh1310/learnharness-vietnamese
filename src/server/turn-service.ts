@@ -9,7 +9,7 @@
  *                        emission, abort-partial persistence)
  *   triggerExtraction  — the graph write channel: fires the extraction
  *                        pipeline (the sole graph writer) once a chat
- *                        crosses the token-budget threshold.
+ *                        reaches the message or completed-step threshold.
  *
  * Logs are the minimal-observability baseline: one line per failure, tagged
  * [chat <id>] — structured logging lands behind these seams later.
@@ -18,12 +18,15 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMessage } from "../core/native-messages.ts";
-import { newMessageId } from "../core/native-messages.ts";
+import { failedOutputCallIds, newMessageId, PRACTICE_CONCLUDE_TOOL, userFacingTextOf } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { planBlocksFor } from "../core/plan-blocks.ts";
-import { coverageOf } from "../core/coverage.ts";
+import { AUTO_EXTRACT_MESSAGES, AUTO_EXTRACT_MILESTONE_MESSAGES, coverageOf, practiceReveals, type CoverageEntry } from "../core/coverage.ts";
+import type { ChatRecord } from "../core/contracts/chat.ts";
+import { extractNotebookNotes } from "../core/notebook-notes.ts";
 import type { ChatStore, GraphStore } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
+import { formatExtractionError } from "../agent/subagents/extraction.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 
 /** Distinguish a failed canonical save from later bookkeeping failures. */
@@ -92,50 +95,63 @@ export function persistTurn(
 	}
 }
 
-/**
- * The graph write channel (vision §1 construction): the extraction pipeline
- * (extractor → auditor → merger — the sole graph writer) runs ASYNC once a
- * chat's UNCOVERED transcript tokens reach the chunk budget
- * (vision-extraction-coverage.md, 2026-09-15). Coverage reads through the
- * projection (the record is native history; the extraction view stays
- * client-shaped until Wave D). Fire-and-forget — never blocks the turn;
- * failures are logged by the pipeline and leave coverage untouched, so the
- * next trigger (or the manual extract button) re-runs what's left.
- *
- * Deliberately isolated in this one seam — the pipeline is
- * trigger-agnostic. Skipped under tests: scripted chats are fixtures, not
- * knowledge (the pipeline itself is tested directly with mock models).
- */
+interface AutoExtractionTrigger {
+	enabled: () => boolean;
+	completed: readonly LhMessage[];
+}
+
+const autoExtractionQueues = (globalThis as typeof globalThis & { __lhAutoExtractionQueues?: Map<string, Set<string>> })
+	.__lhAutoExtractionQueues ??= new Map();
+
+export function shouldAutoExtract(record: Pick<ChatRecord, "id" | "kind" | "messages">,
+	entries: readonly CoverageEntry[], newIds: ReadonlySet<string>,
+): boolean {
+	const reveals = record.kind === "practice" ? practiceReveals(record.messages) : undefined;
+	const coverage = coverageOf(record.messages, entries, record.id, reveals);
+	if (coverage.uncoveredCount >= AUTO_EXTRACT_MESSAGES) return true;
+	if (coverage.uncoveredCount < AUTO_EXTRACT_MILESTONE_MESSAGES) return false;
+	if (reveals?.some(({ resultId }) => newIds.has(resultId))) return true;
+	const finished = record.messages.filter((message) => message.role === "assistant" && newIds.has(message.id)
+		&& message.stopReason !== "error" && message.stopReason !== "aborted");
+	const failedOutputs = failedOutputCallIds(record.messages);
+	return finished.some((message) => userFacingTextOf(message.content, failedOutputs)
+		.some((text) => extractNotebookNotes(text).notes.length > 0));
+}
+
+/** Coalesce settled turns and never hold up chat completion. The pipeline
+ * owns the final exclusion against manual runs and Subject sync. */
 export function triggerExtraction(
 	deps: { chatStore: ChatStore; graphStore: GraphStore },
-	extraction: ExtractionPipeline,
+	extraction: Pick<ExtractionPipeline, "runExtraction">,
 	chatId: string,
-	chunkTokens: number,
+	{ enabled, completed }: AutoExtractionTrigger,
 ): void {
-	if (process.env.NODE_ENV === "test") return;
-	try {
-		const record = deps.chatStore.getChat(chatId);
-		if (!record) return;
-		const covered = coverageOf(record.messages, deps.graphStore.readCoverage(), chatId);
-		if (covered.uncoveredTokens < chunkTokens) return;
-		void extraction.runExtraction(chatId).catch((err) => {
-			// BYOK (owner, 2026-09-22) + key presence (provider-key interlude,
-			// 2026-09-25): an unconfigured OR keyless write channel SKIPS (the
-			// coverage ledger keeps the messages uncovered — the next trigger
-			// retries once slots/keys are set); only real failures log.
-			if (err instanceof ModelsNotConfiguredError) {
-				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (missing: ${err.envelope.missing.join(", ")})`);
-				return;
-			}
-			if (err instanceof ProviderKeyMissingError) {
-				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (provider: ${err.envelope.provider})`);
-				return;
-			}
-			console.error(`[chat ${chatId}] extraction pipeline failed:`, err);
-		});
-	} catch (err) {
-		console.error(`[chat ${chatId}] extraction trigger failed:`, err);
+	const newIds = completed.flatMap((message) =>
+		(message.role === "assistant" && !["aborted", "error"].includes(message.stopReason))
+		|| (message.role === "toolResult" && message.toolName === PRACTICE_CONCLUDE_TOOL && !message.isError) ? [message.id] : []);
+	if (!newIds.length) return;
+	const queued = autoExtractionQueues.get(chatId);
+	if (queued) {
+		for (const id of newIds) queued.add(id);
+		return;
 	}
+	const pending = new Set(newIds);
+	autoExtractionQueues.set(chatId, pending);
+	setImmediate(async () => {
+		try {
+			while (pending.size && enabled()) {
+				const batch = new Set(pending);
+				pending.clear();
+				const record = deps.chatStore.getChat(chatId);
+				if (record && shouldAutoExtract(record, deps.graphStore.readCoverage(), batch)) {
+					try { await extraction.runExtraction(chatId, { background: true }); }
+					catch (error) { console.info(`[chat ${chatId}] background extraction: ${formatExtractionError(error)}`); }
+				}
+			}
+		} catch (error) {
+			console.error(`[chat ${chatId}] background extraction check failed:`, error);
+		} finally { autoExtractionQueues.delete(chatId); }
+	});
 }
 
 /** Queue scanning after turn settlement so it never holds the reply's completion. */

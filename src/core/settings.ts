@@ -498,6 +498,8 @@ export function isGraphExtractionLanguage(value: unknown): value is GraphExtract
 }
 
 export interface GraphSettings {
+	/** Controls automatic post-turn extraction. Manual runs use their own controls. */
+	autoExtractEnabled?: boolean;
 	/** Language for newly extracted graph text. Missing settings resolve to Vietnamese. */
 	extractionLanguage?: GraphExtractionLanguage;
 	/** MASTER (and, since wave 7, ONLY): off = no extraction, no auditor.
@@ -636,7 +638,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, extractionLanguage: "vi", notesExtractionConcurrency: 3 },
+	graph: { enabled: true, rendering: true, autoExtractEnabled: true, extractionChunkTokens: 4096, extractionLanguage: "vi", notesExtractionConcurrency: 3 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 
@@ -924,6 +926,7 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	// resolution. A disk record below the floor (older app, hand edit)
 	// clamps UP — the floor is a cost protection, not data to honor.
 	const out: GraphSettings = {};
+	if (typeof raw.autoExtractEnabled === "boolean") out.autoExtractEnabled = raw.autoExtractEnabled;
 	if (isGraphExtractionLanguage(raw.extractionLanguage)) out.extractionLanguage = raw.extractionLanguage;
 	const enabled = boolOrDrop(raw.enabled);
 	if (enabled !== undefined) out.enabled = enabled;

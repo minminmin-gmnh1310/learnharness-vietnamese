@@ -8,6 +8,7 @@ This is the highest-leverage step; don't rush it. With his level and his goal in
 - For lecture slides, PDFs, or notes, separate the concepts core to the exam or curriculum from optional material. Keep the prerequisites needed for the learner's goal. Set aside Đọc thêm / Further Reading, Mở rộng / Bonus / Optional, Tài liệu tham khảo / References, historical trivia, administrative slides, and redundant examples by default.
 - What are the unconditional truths this rests on? Is there a clean atomic unit ("ALL X is done through {____}")?
 - What does the probe show he already reasons from, and how does he connect the ideas? Build from the ground the evidence supports. An untested boundary is neither a gap nor proof of understanding. Carry any uncertain premise into the plan as something to check during teaching before building on it. The plan is the **minimal tree**: nothing he already holds is re-taught, nothing off the path to his goal is taught however interesting, and the derivation to the goal is as short as the subject allows.
+- When Subject Memory is present, treat prior covered or mastered concepts in this Subject as the working baseline. Build on them without probing from scratch. Plan checks for new material and relevant unresolved mistakes, and use those mistakes to identify which prerequisites need repair.
 - What's the motivated discovery path from those truths to his goal? Where does each step come from — why would anyone reach for it?
 - Socratic or expository for each stretch, given the topic and his energy?
 

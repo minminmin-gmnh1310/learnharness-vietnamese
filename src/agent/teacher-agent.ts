@@ -13,7 +13,7 @@ import {
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { effectivePromptSegments, mistakePracticeSegment, pedagogySegment, practiceHistorySegment, studyModeSegment, subjectPromptSegment, type PracticeMistake } from "./prompt-segments.ts";
+import { effectivePromptSegments, mistakePracticeSegment, pedagogySegment, practiceHistorySegment, studyModeSegment, subjectMemorySegment, subjectPromptSegment, type PracticeMistake } from "./prompt-segments.ts";
 import type { PracticePedagogyState } from "../core/practice-pedagogy.ts";
 import type { Subject } from "../core/contracts/subject.ts";
 import { DEFAULT_STUDY_MODE, type StudyMode } from "../core/settings.ts";
@@ -102,10 +102,11 @@ export function composeInstructions(
 	subject?: Subject | null,
 	mistakes?: readonly PracticeMistake[],
 	pedagogy?: PracticePedagogyState,
+	subjectMemory?: string,
 ): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
 	return [...segments.map((s) => (s.enabled ? s.overrideText! : s.sourceText)), studyModeSegment(kind, studyMode),
-		pedagogySegment(kind, studyMode), subjectPromptSegment(subject),
+		pedagogySegment(kind, studyMode), subjectPromptSegment(subject), subjectMemorySegment(kind, subjectMemory),
 		...(kind === "practice" ? [mistakePracticeSegment(mistakes), practiceHistorySegment(pedagogy)] : [])]
 		.map((t) => t.trim())
 		.filter(Boolean)
@@ -169,6 +170,7 @@ export interface AgentBuildOptions {
 	promptSwitches?: Record<string, boolean>;
 	studyMode?: StudyMode;
 	subject?: Subject | null;
+	subjectMemory?: string;
 	mistakes?: readonly PracticeMistake[];
 	practicePedagogy?: PracticePedagogyState;
 	/** Native conversation identity: the existing persisted chat id, reused
@@ -342,8 +344,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
 	const studyMode = opts.studyMode ?? DEFAULT_STUDY_MODE;
-	const composedPrompt = opts.promptSwitches || studyMode !== DEFAULT_STUDY_MODE || opts.subject || opts.mistakes?.length || opts.practicePedagogy
-		? composeInstructions(kind, opts.promptSwitches, studyMode, opts.subject, opts.mistakes, opts.practicePedagogy)
+	const composedPrompt = opts.promptSwitches || studyMode !== DEFAULT_STUDY_MODE || opts.subject || opts.subjectMemory || opts.mistakes?.length || opts.practicePedagogy
+		? composeInstructions(kind, opts.promptSwitches, studyMode, opts.subject, opts.mistakes, opts.practicePedagogy, opts.subjectMemory)
 		: composedInstructions[kind]!;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate

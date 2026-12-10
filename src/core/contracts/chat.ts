@@ -298,6 +298,15 @@ export interface PlanBlockData {
 	edges: Array<{ from: string; to: string }>;
 }
 
+/** Lightweight Trash listing. The full record remains recoverable. */
+export interface TrashedChatSummary {
+	id: string;
+	title: string;
+	subjectId: string | null;
+	deletedAt: string;
+	subjectName?: string;
+}
+
 /** Saved-session summary with a message count instead of full history.
  * Phase and pending-input flags derive from native transcript events.
  * Live turn/compaction state is added separately in ChatListItem, not

@@ -1,4 +1,4 @@
-import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
+import { compactionInFlight, trashChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -70,39 +70,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 	return Response.json({ title: record.title });
 }
 
-/**
- * DELETE /api/chats/[id]?mode=preserve-graph|delete-nodes — session deletion
- * (wave 6, owner rulings 2026-09-22/23). The mode is REQUIRED and explicit:
- * no default, because the two differ in destructiveness —
- *
- *   preserve-graph  the session record, its jobs, and its extraction
- *                   bookkeeping (coverage/checkpoint rows) die; the graph
- *                   keeps every contribution the session merged.
- *   delete-nodes    "this session never happened": every ledger trace of
- *                   the session goes too — provenance, link lines,
- *                   events, mappings — and orphaned nodes die entirely
- *                   (shared nodes survive automatically, their other
- *                   sessions' content intact).
- *
- * Gates are the server orchestration's (server/chats.ts deleteChatSession):
- * 409 while a turn or background job is running, 503 while the session's
- * extraction is winding down after its abort — both retryable. The
- * response carries what was removed plus the new graphRevision (the
- * version stamp the UI polls to refetch clusters/layout).
- */
-export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
-	const mode = new URL(req.url).searchParams.get("mode");
-	if (mode !== "preserve-graph" && mode !== "delete-nodes") {
-		return Response.json(
-			{
-				error: 'mode is required and must be "preserve-graph" or "delete-nodes"',
-				code: "bad_mode",
-			},
-			{ status: 400 },
-		);
-	}
-	const outcome = await deleteChatSession(id, mode as ChatDeleteMode);
+	const outcome = await trashChatSession(id);
 	if (!outcome.ok) {
 		return Response.json(
 			{
@@ -113,12 +83,6 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 			{ status: outcome.status },
 		);
 	}
-	return Response.json({
-		ok: true,
-		mode: outcome.mode,
-		stats: outcome.stats,
-		jobsRemoved: outcome.jobsRemoved,
-		graphRevision: outcome.graphRevision,
-	});
+	return Response.json({ ok: true });
 }
 

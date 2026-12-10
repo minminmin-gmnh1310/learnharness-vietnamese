@@ -574,6 +574,10 @@ export function GraphSection({
 			    round): display-only. Off = the home shows the chains view
 			    instead of the canvas. The ledgers, the pipeline, everything
 			    data keeps working — that is the extraction switch above. */}
+			<SettingsRow label="Tự động trích xuất Graph nền" testid="graph-row-auto-extract">
+				<Toggle checked={resolved.autoExtractEnabled} label="Tự động trích xuất Graph nền"
+					onChange={(on) => onSectionChange({ ...graph, autoExtractEnabled: on })} />
+			</SettingsRow>
 			<SettingsRow label="Graph rendering" hint="Off = home shows the chains view" testid="graph-row-rendering">
 				<Toggle
 					checked={graph?.rendering ?? true}

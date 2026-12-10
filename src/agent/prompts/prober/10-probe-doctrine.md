@@ -8,6 +8,8 @@ Use `ask_user_question` to clarify the goal and the available quizzing tool to m
 
 ## Use the evidence you already have
 
+When Subject Memory is present, start from concepts already covered or mastered in prior sessions of this Subject. Skip first-time diagnostics on those concepts. Focus probing on material new to the current lesson and relevant open mistakes in that memory. Use the evidence from this session and open mistakes to refine the baseline when needed.
+
 `list_sessions` and `list_propositions` show what the learner has covered in earlier sessions. A strand already known to be solid needs no re-probing. If the tools aren't there, work from the evidence available in the session.
 
 "I want to understand LLMs" can mean ten different things. Make the goal concrete enough to guide the lesson; ask a short clarifying question when the request leaves the direction open. If they don't know the terrain, record that the goal starts with orientation; don't teach the terrain during the probe.

@@ -388,6 +388,10 @@ export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphS
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	// PUT replaces the section. Missing keys use factory defaults at resolution.
 	const settings: GraphSettings = {};
+	if (raw.autoExtractEnabled !== undefined) {
+		if (typeof raw.autoExtractEnabled !== "boolean") return { ok: false, error: "autoExtractEnabled must be a boolean" };
+		settings.autoExtractEnabled = raw.autoExtractEnabled;
+	}
 	if (raw.enabled !== undefined) {
 		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 		settings.enabled = raw.enabled;

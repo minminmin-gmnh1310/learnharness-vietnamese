@@ -5,7 +5,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
-import type { ChatDeleteMode, ThemeMode } from "@/src/core";
+import type { ThemeMode } from "@/src/core";
+import { ChatTrash } from "@/components/chat-trash";
+import { refreshGraphSnapshots } from "@/components/graph-snapshots";
 import { DumbbellIcon, EllipsisIcon, FolderPlusIcon, NotebookPenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { useMistakes } from "@/components/mistakes-snapshot";
 import { ActivitySection } from "@/components/activity-dock";
@@ -517,19 +519,22 @@ function SessionsSidebar() {
 	}, [chats, groups, tree, isFolderOpen, subjectsOpen]);
 
 	const refreshInFlightRef = useRef(false);
+	const refreshQueuedRef = useRef(false);
 	const refresh = useCallback(async () => {
-		// In-flight coalesce (S6): event bursts may land several refresh
-		// calls at once — one fetch serves them all; anything newer arrives
-		// with the next event's fetch.
-		if (refreshInFlightRef.current) return;
+		// A restore can land while a pre-restore response is in flight.
+		if (refreshInFlightRef.current) { refreshQueuedRef.current = true; return; }
 		refreshInFlightRef.current = true;
 		try {
-			const res = await fetch("/api/chats", { cache: "no-store" });
-			const d = (await res.json()) as { chats: ChatListItem[] };
-			setChats(d.chats);
-		} catch {
-			// a transient failure keeps the last snapshot
-			setChats((prev) => prev ?? []);
+			do {
+				refreshQueuedRef.current = false;
+				try {
+					const res = await fetch("/api/chats", { cache: "no-store" });
+					const d = (await res.json()) as { chats: ChatListItem[] };
+					if (!refreshQueuedRef.current) setChats(d.chats);
+				} catch {
+					setChats((prev) => prev ?? []);
+				}
+			} while (refreshQueuedRef.current);
 		} finally {
 			refreshInFlightRef.current = false;
 		}
@@ -633,6 +638,7 @@ function SessionsSidebar() {
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
+	const [trashRefreshKey, setTrashRefreshKey] = useState(0);
 
 	const openContext = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
 		e.preventDefault(); // suppress the native menu
@@ -680,19 +686,17 @@ function SessionsSidebar() {
 		}
 	}, []);
 
-	// Delete success: patch the list instantly (the poll is the backstop),
-	// navigate home if the open session died (the chat view unmounts —
-	// drafts die with it, no orphan bubbles), and announce the graph
-	// revision so the graph view refetches (deletion is the one writer
-	// the status poll can't see — no run ever transitions some→none).
+	// Moving to Trash changes active membership, including the graph projection.
 	const onDeleted = useCallback(
-		(id: string, _mode: ChatDeleteMode, graphRevision: number) => {
+		(id: string) => {
 			setDeleting(null);
 			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+			setTrashRefreshKey((value) => value + 1);
 			if (pathname === `/chat/${id}`) router.push("/");
-			window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: graphRevision } }));
+			void refresh();
+			void refreshGraphSnapshots();
 		},
-		[pathname, router],
+		[pathname, refresh, router],
 	);
 
 	useEffect(() => {
@@ -1091,7 +1095,7 @@ function SessionsSidebar() {
 					{/* Settings entry (settings-app wave): same row language as
 					    New session — quiet, bottom-pinned, opens the centered
 					    dialog (also mod+, in the keyboard registry). */}
-					<div className="px-3 pb-3 pt-1">
+					<div className="flex flex-wrap items-center justify-between gap-1 px-3 pb-3 pt-1">
 						<Hint label="Settings" action="open-settings" side="right">
 							<button
 								type="button"
@@ -1103,6 +1107,7 @@ function SessionsSidebar() {
 								Settings
 							</button>
 						</Hint>
+						<ChatTrash refreshKey={trashRefreshKey} onRestore={() => { void refresh(); }} />
 					</div>
 				</div>
 
@@ -1179,7 +1184,7 @@ function SessionsSidebar() {
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 						>
-							Delete…
+							Chuyển vào thùng rác…
 						</button>
 						{chats?.some((c) => c.id === ctxChatId && c.kind !== "practice") && (
 							<>

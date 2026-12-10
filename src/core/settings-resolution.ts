@@ -251,6 +251,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			// the embedding/clustering/labeling rungs and the BYOK embeddingModel
 			// are gone (stale record keys are simply never read here).
 			enabled: graph.enabled ?? FACTORY_SETTINGS.graph.enabled,
+			autoExtractEnabled: graph.autoExtractEnabled ?? FACTORY_SETTINGS.graph.autoExtractEnabled,
 			// The RENDERING switch (owner, 2026-10-06): display-only — gates
 			// the home's main view (canvas vs chains), never the data.
 			rendering: graph.rendering ?? FACTORY_SETTINGS.graph.rendering,

@@ -1,12 +1,9 @@
 /**
  * Extraction coverage — the pure core. THE TEACHER'S PROSE IS THE UNIT
- * (owner ruling, 2026-09-28): the extractor sees ONLY the teacher agent's
- * prose — ordinary text blocks and explicit send_to_user messages. No
- * learner messages, thinking, other tool calls/results, or quiz blocks.
- * Everything else is INVISIBLE to coverage: it neither opens nor joins a run, so answering a quiz or editing a learner
- * message triggers nothing. "Covered" is by construction exactly "what
- * the extractor saw": the fingerprint (sha256 of a message's view lines)
- * and the extractor's prompt share ONE selection — the teacher prose.
+ * (owner ruling, 2026-09-28): use learner-facing text and send_to_user
+ * messages, plus the model solution after a clean Practice conclusion.
+ * Learner messages, thinking and answer grades are invisible to coverage.
+ * The fingerprint and the extractor's prompt share the same view lines.
  *
  * A per-chat append-only ledger records which messages have been
  * extracted by CONTENT FINGERPRINT; "uncovered" is DERIVED at read time
@@ -22,9 +19,11 @@
 import { createHash } from "node:crypto";
 
 import type { CoverageEntry } from "./contracts/graph.ts";
-import { failedOutputCallIds, userFacingTextOf, type LhMessage } from "./native-messages.ts";
+import { failedOutputCallIds, modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, userFacingTextOf, type LhMessage } from "./native-messages.ts";
 
 export type { CoverageEntry };
+export const AUTO_EXTRACT_MESSAGES = 8;
+export const AUTO_EXTRACT_MILESTONE_MESSAGES = 2;
 
 /**
  * The extraction-relevant lines of ONE native message — the shared seam
@@ -75,9 +74,29 @@ export function viewTokens(lines: string[]): number {
  * the teacher prose of the message changes — nothing else can re-open it.
  */
 export function messageFingerprint(message: LhMessage, failedOutputCalls?: ReadonlySet<string>): string {
+	return fingerprintLines(message.role, messageViewLines(message, message.id, failedOutputCalls));
+}
+
+function fingerprintLines(role: string, lines: string[]): string {
 	const h = createHash("sha256");
-	h.update(JSON.stringify([(message as { role?: string }).role, messageViewLines(message, message.id, failedOutputCalls)]));
+	h.update(JSON.stringify([role, lines]));
 	return h.digest("hex");
+}
+
+/** Only acknowledged native conclusions reveal the prior pose's solution.
+ * The result ID lets the post-turn trigger distinguish a new conclusion. */
+export function practiceReveals(messages: readonly LhMessage[]) {
+	const results = new Map(messages.flatMap((message) => message.role === "toolResult" && !message.isError &&
+		message.toolName === PRACTICE_CONCLUDE_TOOL ? [[message.toolCallId, message.id] as const] : []));
+	if (!results.size) return [];
+	return messages.flatMap((message) => message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted"
+		? message.content.flatMap((call) => {
+			if (call.type !== "toolCall" || call.name !== PRACTICE_CONCLUDE_TOOL || call.arguments.outcome === "dismissed") return [];
+			const resultId = results.get(call.id);
+			if (!resultId) return [];
+			const solution = modelSolutionForConclude(messages, call.id) ?? call.arguments.solutionReveal;
+			return [{ messageId: message.id, resultId, solution: typeof solution === "string" ? solution.trim() : "" }];
+		}) : []);
 }
 
 /** One message's coverage-relevant projection. */
@@ -85,17 +104,24 @@ export interface CoverageSlot {
 	message: LhMessage;
 	fp: string;
 	tokens: number;
+	lines: string[];
 }
 
 /** Fingerprint a whole transcript, in order (used by the trigger, the run,
  *  and the coverage view — one derivation everywhere). */
-export function coverageSlots(messages: ReadonlyArray<LhMessage>): CoverageSlot[] {
+export function coverageSlots(messages: ReadonlyArray<LhMessage>, reveals: ReturnType<typeof practiceReveals> = []): CoverageSlot[] {
 	const failedOutputCalls = failedOutputCallIds(messages);
-	return messages.map((message) => ({
-		message,
-		fp: messageFingerprint(message, failedOutputCalls),
-		tokens: viewTokens(messageViewLines(message, message.id, failedOutputCalls)),
-	}));
+	const solutions = new Map<string, string[]>();
+	for (const { messageId, solution } of reveals) {
+		if (!solution) continue;
+		const lines = solutions.get(messageId) ?? [];
+		lines.push(`TEACHER [${messageId}] Revealed practice solution: ${solution}`);
+		solutions.set(messageId, lines);
+	}
+	return messages.map((message) => {
+		const lines = [...messageViewLines(message, message.id, failedOutputCalls), ...(solutions.get(message.id) ?? [])];
+		return { message, lines, fp: fingerprintLines(message.role, lines), tokens: viewTokens(lines) };
+	});
 }
 
 /** The covered-fingerprint set for one chat, from the ledger. */
@@ -116,6 +142,7 @@ export function coverageOf(
 	messages: ReadonlyArray<LhMessage>,
 	entries: ReadonlyArray<CoverageEntry>,
 	chatId: string,
+	reveals?: ReturnType<typeof practiceReveals>,
 ): {
 	slots: CoverageSlot[];
 	uncovered: number[];
@@ -125,7 +152,7 @@ export function coverageOf(
 	uncoveredCount: number;
 } {
 	const covered = coveredSet(entries, chatId);
-	const slots = coverageSlots(messages);
+	const slots = coverageSlots(messages, reveals);
 	const uncovered: number[] = [];
 	let coveredTokens = 0;
 	let uncoveredTokens = 0;
