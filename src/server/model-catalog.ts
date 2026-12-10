@@ -284,12 +284,21 @@ export function validateChatSettings(settings: ChatSettings): SettingsValidation
 }
 
 export function validateAgentRouting(settings: AgentRoutingSettings, previous?: AgentRoutingSettings): SettingsValidation {
+	if (settings.baseline && !sameAgentModel(settings.baseline, previous?.baseline) &&
+		!connectionModel(settings.baseline.provider, settings.baseline.id)) {
+		return { ok: false, error: "Không tìm thấy mô hình Baseline trong danh mục." };
+	}
 	for (const role of AGENT_ROUTING_ROLES) {
-		const ref = settings[role]?.model;
-		if (!ref || sameAgentModel(ref, previous?.[role]?.model)) continue;
-		const model = connectionModel(ref.provider, ref.id);
-		if (!model) return { ok: false, error: "Không tìm thấy mô hình đã chọn trong danh mục." };
-		if (role === "vision" && !model.input.includes("image")) return { ok: false, error: "Vai trò đọc ảnh cần mô hình hỗ trợ ảnh." };
+		const current = settings[role];
+		const saved = previous?.[role];
+		const pins = [current?.model, ...(current?.fallbacks ?? [])];
+		const previousPins = [saved?.model, ...(saved?.fallbacks ?? [])];
+		for (const ref of pins) {
+			if (!ref || previousPins.some((prior) => sameAgentModel(ref, prior))) continue;
+			const model = connectionModel(ref.provider, ref.id);
+			if (!model) return { ok: false, error: "Không tìm thấy mô hình đã chọn trong danh mục." };
+			if (role === "vision" && !model.input.includes("image")) return { ok: false, error: "Vai trò đọc ảnh cần mô hình hỗ trợ ảnh." };
+		}
 	}
 	return { ok: true };
 }

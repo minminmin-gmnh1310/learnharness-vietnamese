@@ -7,6 +7,7 @@ import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type CloseOutcome, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { SettingsDialogProvider, useSettingsDialog } from "../components/settings/settings-dialog.tsx";
 import { BACKUP_DEFAULTS } from "../src/core/backup-settings.ts";
+import type { AgentRoutingSettings } from "../src/core/settings.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 let root: Root | undefined;
@@ -41,8 +42,13 @@ function fixture({ routing = false } = {}) {
 		if (String(input) === "/api/keys") return Response.json({ keys: [], providers: [] });
 		if (String(input) === "/api/settings/prompts") return Response.json({ prober: [], teacher: [], practice: [] });
 		if (String(input) === "/api/models") return Response.json({
-			models: routing ? [{ provider: "openrouter", id: "meta/muse-ember-1.1:free", input: ["text"] }] : [], slots: {}, providers: [],
+			models: routing ? [{ provider: "openrouter", id: "meta/muse-ember-1.1:free", input: ["text"] },
+				{ provider: "claude-code", id: "sonnet", input: ["text"] }] : [], slots: {}, providers: [],
 		});
+		if (String(input).startsWith("/api/openrouter/free-models")) return Response.json({ fetchedAt: Date.now(), coolingDown: [], models: routing ? [
+			{ id: "meta/muse-ember-1.1:free", name: "Muse", created: 1, contextLength: 160_000, supportsTools: true, supportsReasoning: true, supportsVision: false },
+			{ id: "fixture/flash:free", name: "Flash", created: 1, contextLength: 40_000, supportsTools: true, supportsReasoning: false, supportsVision: true },
+		] : [] });
 		if (String(input) === "/api/settings/agentRouting" && init?.method === "PUT") {
 			const agentRouting = JSON.parse(String(init.body));
 			routingWrites.push(agentRouting);
@@ -112,7 +118,7 @@ it("Agent Routing settings displays five roles and saves the exact free ID and A
 	const f = fixture({ routing: true });
 	await f.mount(); await f.open("agentRouting");
 	const panel = byTest("section-agentRouting");
-	assert.equal(panel.querySelectorAll("select").length, 15);
+	assert.equal(panel.querySelectorAll('select[aria-label^="Mức suy luận"]').length, 5);
 	const provider = panel.querySelector<HTMLSelectElement>('select[aria-label="Nhà cung cấp · Trợ giảng chính"]')!;
 	const model = panel.querySelector<HTMLSelectElement>('select[aria-label="Mô hình · Trợ giảng chính"]')!;
 	const effort = panel.querySelector<HTMLSelectElement>('select[aria-label="Mức suy luận · Trợ giảng chính"]')!;
@@ -129,6 +135,23 @@ it("Agent Routing settings displays five roles and saves the exact free ID and A
 		{ teacher: { model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" } } },
 		{ teacher: { model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" }, reasoningEffort: "auto" } },
 	]);
+	const select = (label: string) => panel.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+	const lastRouting = () => (f.routingWrites as AgentRoutingSettings[]).at(-1);
+	await change(select("Nhà cung cấp · Baseline"), "claude-code");
+	await change(select("Mô hình · Baseline"), "sonnet");
+	await change(select("Chiến lược gợi ý"), "hybrid_baseline");
+	const recommend = [...panel.querySelectorAll("button")].find((button) => button.textContent === "Tự gợi ý theo vai trò")!;
+	await act(async () => { recommend.click(); });
+	const recommended = lastRouting();
+	assert.ok(recommended);
+	assert.deepEqual(recommended.baseline, { provider: "claude-code", id: "sonnet" });
+	assert.deepEqual(recommended.verifier?.model, recommended.baseline);
+	assert.deepEqual(recommended.teacher?.fallbacks, [{ provider: "openrouter", id: "fixture/flash:free" }]);
+	assert.match(panel.textContent ?? "", /Tools/);
+	const toggle = panel.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+	Object.defineProperty(toggle, "checked", { configurable: true, value: true });
+	await act(async () => { toggle.dispatchEvent(new window.Event("click", { bubbles: true })); });
+	assert.equal(lastRouting()?.allowPaidBaselineFallback, true);
 });
 
 it("Settings remains painted, mounted and stateful beneath a child; one Escape restores only Settings", async () => {

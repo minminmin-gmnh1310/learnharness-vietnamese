@@ -19,6 +19,7 @@ export interface AgentRouteMetadata {
 	model: AgentModelRef;
 	/** Mark an explicitly routed Teacher model for the transcript badge. */
 	showBadge?: true;
+	failover?: { from: AgentModelRef; status: number };
 }
 export interface ResolvedAgentRoute extends AgentRouteMetadata {
 	thinkingLevel?: ThinkingLevel;

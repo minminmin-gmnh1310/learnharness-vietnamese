@@ -1,4 +1,5 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
+import type { LhMessage } from "../../core/native-messages.ts";
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
@@ -260,7 +261,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			const wire: TurnWireEvent = uniqued.type === "message_update"
 				? { type: "message_update", message: uniqued.message } : uniqued;
 			if (spec.agentRoute && (wire.type === "message_start" || wire.type === "message_update" || wire.type === "message_end") && wire.message.role === "assistant") {
-				const message = { ...wire.message, agentRoute: spec.agentRoute };
+				const message = { ...wire.message, agentRoute: (wire.message as LhMessage).agentRoute ?? spec.agentRoute };
 				send({ ...wire, message });
 			} else send(wire);
 		}

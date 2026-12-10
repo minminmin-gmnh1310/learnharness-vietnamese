@@ -34,7 +34,7 @@ import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
 import { isGraphExtractionLanguage, isNotesExtractionConcurrency, isOpenRouterMaxOutputTokens, isStudyMode, normalizeBaseUrl, OPENROUTER_MAX_OUTPUT_TOKENS, sanitizeDictationSettings } from "../core/settings.ts";
-import { AGENT_ROUTING_ROLES, isAgentModelRef, isRoutingReasoningEffort, type AgentRoutingSettings } from "../core/settings.ts";
+import { AGENT_ROUTE_FALLBACK_LIMIT, AGENT_ROUTING_ROLES, isAgentModelRef, isAgentRecommendationStrategy, isRoutingReasoningEffort, sameAgentModel, type AgentRoutingSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -100,14 +100,33 @@ export function parseAgentRoutingBody(body: unknown): SettingsBodyResult<AgentRo
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Cấu hình định tuyến phải là một đối tượng." };
 	const settings: AgentRoutingSettings = {};
+	const { baseline, strategy, allowPaidBaselineFallback } = raw;
+	if (baseline !== undefined) {
+		if (!isAgentModelRef(baseline)) return { ok: false, error: "Hãy chọn nhà cung cấp và mô hình Baseline." };
+		settings.baseline = { provider: baseline.provider, id: baseline.id };
+	}
+	if (strategy !== undefined) {
+		if (!isAgentRecommendationStrategy(strategy)) return { ok: false, error: "Chiến lược gợi ý không hợp lệ." };
+		settings.strategy = strategy;
+	}
+	if (allowPaidBaselineFallback !== undefined) {
+		if (typeof allowPaidBaselineFallback !== "boolean") return { ok: false, error: "Tùy chọn dự phòng Baseline không hợp lệ." };
+		settings.allowPaidBaselineFallback = allowPaidBaselineFallback;
+	}
 	for (const role of AGENT_ROUTING_ROLES) {
 		if (raw[role] === undefined) continue;
 		const row = asRecord(raw[role]);
 		if (!row) return { ok: false, error: "Cấu hình vai trò không hợp lệ." };
-		const { model, reasoningEffort } = row;
+		const { model, reasoningEffort, fallbacks } = row;
 		if (model !== undefined && !isAgentModelRef(model)) return { ok: false, error: "Hãy chọn nhà cung cấp và mô hình từ danh mục." };
 		if (reasoningEffort !== undefined && !isRoutingReasoningEffort(reasoningEffort)) return { ok: false, error: "Mức suy luận không hợp lệ." };
 		settings[role] = { ...(model ? { model: { provider: model.provider, id: model.id } } : {}), ...(isRoutingReasoningEffort(reasoningEffort) ? { reasoningEffort } : {}) };
+		if (fallbacks === undefined) continue;
+		if (!Array.isArray(fallbacks) || fallbacks.length > AGENT_ROUTE_FALLBACK_LIMIT || !fallbacks.every(isAgentModelRef)
+			|| fallbacks.some((ref, index) => fallbacks.slice(0, index).some((previous) => sameAgentModel(ref, previous)))) {
+			return { ok: false, error: "Mỗi vai trò có tối đa hai mô hình dự phòng khác nhau, cùng nhà cung cấp tương ứng." };
+		}
+		settings[role].fallbacks = fallbacks.filter((ref) => !sameAgentModel(ref, model)).map(({ provider, id }) => ({ provider, id }));
 	}
 	return { ok: true, settings };
 }

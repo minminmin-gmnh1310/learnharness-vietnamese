@@ -346,11 +346,22 @@ export const AGENT_ROUTING_ROLES = ["teacher", "verifier", "vision", "extractor"
 export type AgentRoutingRole = typeof AGENT_ROUTING_ROLES[number];
 export type RoutingReasoningEffort = ThinkingLevel | "auto";
 export type AgentModelRef = NonNullable<ChatSettings["model"]>;
+export const AGENT_ROUTE_FALLBACK_LIMIT = 2;
+export type AgentRecommendationStrategy = "free_first" | "hybrid_baseline";
 export interface AgentRouteSettings {
 	model?: AgentModelRef;
 	reasoningEffort?: RoutingReasoningEffort;
+	fallbacks?: AgentModelRef[];
 }
-export type AgentRoutingSettings = Partial<Record<AgentRoutingRole, AgentRouteSettings>>;
+export type AgentRoutingSettings = Partial<Record<AgentRoutingRole, AgentRouteSettings>> & {
+	baseline?: AgentModelRef;
+	strategy?: AgentRecommendationStrategy;
+	allowPaidBaselineFallback?: boolean;
+};
+
+export function isAgentRecommendationStrategy(value: unknown): value is AgentRecommendationStrategy {
+	return value === "free_first" || value === "hybrid_baseline";
+}
 
 export function isAgentModelRef(value: unknown): value is AgentModelRef {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -738,14 +749,27 @@ export function isRoutingReasoningEffort(value: unknown): value is RoutingReason
 function sanitizeAgentRouting(raw: unknown): AgentRoutingSettings {
 	const out: AgentRoutingSettings = {};
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+	const options = raw as Record<string, unknown>;
+	if (isAgentModelRef(options.baseline)) out.baseline = { provider: options.baseline.provider, id: options.baseline.id };
+	if (isAgentRecommendationStrategy(options.strategy)) out.strategy = options.strategy;
+	if (typeof options.allowPaidBaselineFallback === "boolean") out.allowPaidBaselineFallback = options.allowPaidBaselineFallback;
 	for (const role of AGENT_ROUTING_ROLES) {
-		const row = (raw as Record<string, unknown>)[role];
+		const row = options[role];
 		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-		const { model: rawModel, reasoningEffort } = row as Record<string, unknown>;
+		const { model: rawModel, reasoningEffort, fallbacks } = row as Record<string, unknown>;
 		const model = readAgentModelRef(rawModel);
+		const backups: AgentModelRef[] = [];
+		if (Array.isArray(fallbacks)) {
+			for (const ref of fallbacks.slice(0, AGENT_ROUTE_FALLBACK_LIMIT)) {
+				if (isAgentModelRef(ref) && !sameAgentModel(ref, model) && !backups.some((other) => sameAgentModel(ref, other))) {
+					backups.push({ provider: ref.provider, id: ref.id });
+				}
+			}
+		}
 		out[role] = {
 			...(model ? { model } : {}),
 			...(isRoutingReasoningEffort(reasoningEffort) ? { reasoningEffort } : {}),
+			...(backups.length ? { fallbacks: backups } : {}),
 		};
 	}
 	return out;

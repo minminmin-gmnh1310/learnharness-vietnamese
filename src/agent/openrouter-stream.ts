@@ -27,6 +27,7 @@ export function streamOpenRouter(
 	options: SimpleStreamOptions,
 	background: boolean,
 	settings?: OpenRouterOutputSettings,
+	maxCompletionTokens?: number,
 ) {
 	const override = tokenLimit(settings?.readMaxOutputTokens?.());
 	const automatic = background ? BACKGROUND_MAX_OUTPUT_TOKENS : defaults[settings?.studyMode ?? DEFAULT_STUDY_MODE];
@@ -34,6 +35,7 @@ export function streamOpenRouter(
 		background ? BACKGROUND_MAX_OUTPUT_TOKENS : OPENROUTER_MAX_OUTPUT_TOKENS,
 		override === Infinity ? automatic : override,
 		tokenLimit(model.maxTokens),
+		tokenLimit(maxCompletionTokens),
 		tokenLimit(options.maxTokens),
 	);
 	const free = model.id.endsWith(":free") || model.id === "openrouter/free";

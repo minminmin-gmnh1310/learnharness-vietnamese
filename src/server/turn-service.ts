@@ -81,7 +81,7 @@ export function persistTurn(
 			) {
 				continue;
 			}
-			const routed = message.role === "assistant" && agentRoute ? { ...message, agentRoute } : message;
+			const routed = message.role === "assistant" && agentRoute && !message.agentRoute ? { ...message, agentRoute } : message;
 			stamped.push(routed.id ? routed : { ...routed, id: newMessageId() });
 		}
 		const tree = record.tree;

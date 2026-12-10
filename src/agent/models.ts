@@ -15,7 +15,8 @@ import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { lazyApi, lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
-import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
+import { DEFAULT_THINKING_ORDER, OPENROUTER_MAX_OUTPUT_TOKENS } from "../core/settings.ts";
+import type { OpenRouterFreeModel } from "../core/openrouter-ranking.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
@@ -60,24 +61,53 @@ export type { ThinkingLevel };
 // Route handlers can have separate module instances in Next.js. All of
 // their collections see the same validated overlay without changing auth.
 const CATALOG_KEY = Symbol.for("lh.model-catalog-overlay");
-const catalogGlobal = globalThis as typeof globalThis & { [CATALOG_KEY]?: ReadonlyMap<string, readonly Model<Api>[]> };
+const OPENROUTER_KEY = Symbol.for("lh.openrouter-discovered-models");
+const catalogGlobal = globalThis as typeof globalThis & {
+	[CATALOG_KEY]?: ReadonlyMap<string, readonly Model<Api>[]>;
+	[OPENROUTER_KEY]?: ReadonlyMap<string, OpenRouterFreeModel>;
+};
 
 export function setModelCatalogOverlay(models: ReadonlyMap<string, readonly Model<Api>[]>): void {
 	catalogGlobal[CATALOG_KEY] = models;
 }
 
+export function setDiscoveredOpenRouterModels(models: readonly OpenRouterFreeModel[]): void {
+	catalogGlobal[OPENROUTER_KEY] = new Map(models.map((model) => [model.id, model]));
+}
+
+type CatalogModel = ReturnType<NonNullable<Provider["getAllModels"]>>[number];
+
+function withDiscoveredModels(models: readonly CatalogModel[]): CatalogModel[] {
+	const discovered = catalogGlobal[OPENROUTER_KEY];
+	if (!discovered?.size) return [...models];
+	const registered = new Map(models.map((model) => [model.id, model]));
+	for (const entry of discovered.values()) {
+		const existing = registered.get(entry.id);
+		if (existing && "contextWindow" in existing) {
+			registered.set(entry.id, { ...existing, input: entry.supportsVision ? ["text", "image"] : ["text"] });
+		} else if (!existing) {
+			registered.set(entry.id, {
+				id: entry.id, name: entry.name, provider: "openrouter", api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1", reasoning: entry.supportsReasoning,
+				compat: { thinkingFormat: "openrouter" },
+				input: entry.supportsVision ? ["text", "image"] : ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: entry.contextLength, maxTokens: entry.maxCompletionTokens ?? OPENROUTER_MAX_OUTPUT_TOKENS,
+			});
+		}
+	}
+	return [...registered.values()];
+}
+
 function withCatalogOverlay(provider: Provider): Provider {
+	const merged = (base: readonly CatalogModel[]) => {
+		const models = [...base, ...(catalogGlobal[CATALOG_KEY]?.get(provider.id) ?? [])];
+		return provider.id === "openrouter" ? withDiscoveredModels(models) : models;
+	};
 	return {
 		...provider,
-		getModels: () => {
-			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
-			return extra?.length ? [...provider.getModels(), ...extra] : provider.getModels();
-		},
-		getAllModels: () => {
-			const base = provider.getAllModels?.() ?? provider.getModels();
-			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
-			return extra?.length ? [...base, ...extra] : base;
-		},
+		getModels: () => merged(provider.getModels()).filter((model): model is Model<Api> => "contextWindow" in model),
+		getAllModels: () => merged(provider.getAllModels?.() ?? provider.getModels()),
 	};
 }
 
@@ -281,7 +311,8 @@ export function piEngineForSpec(
 			}
 			const purpose = typeof background === "function" ? background : () => background;
 			if (spec.provider === "openrouter") {
-				return streamOpenRouter(models.streamSimple.bind(models), model, context, requestOptions, purpose(), openRouterOutput);
+				const maxCompletionTokens = catalogGlobal[OPENROUTER_KEY]?.get(model.id)?.maxCompletionTokens;
+				return streamOpenRouter(models.streamSimple.bind(models), model, context, requestOptions, purpose(), openRouterOutput, maxCompletionTokens);
 			}
 			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
