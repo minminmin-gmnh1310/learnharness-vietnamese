@@ -112,19 +112,22 @@ it("Agent Routing settings displays five roles and saves the exact free ID and A
 	const f = fixture({ routing: true });
 	await f.mount(); await f.open("agentRouting");
 	const panel = byTest("section-agentRouting");
-	assert.equal(panel.querySelectorAll("select").length, 10);
+	assert.equal(panel.querySelectorAll("select").length, 15);
+	const provider = panel.querySelector<HTMLSelectElement>('select[aria-label="Nhà cung cấp · Trợ giảng chính"]')!;
 	const model = panel.querySelector<HTMLSelectElement>('select[aria-label="Mô hình · Trợ giảng chính"]')!;
 	const effort = panel.querySelector<HTMLSelectElement>('select[aria-label="Mức suy luận · Trợ giảng chính"]')!;
-	assert.ok(model.querySelector('option[value="openrouter:meta/muse-ember-1.1:free"]'));
 	const change = async (control: HTMLSelectElement, value: string) => {
 		Object.defineProperty(control, "value", { configurable: true, value });
 		await act(async () => { control.dispatchEvent(new window.Event("change", { bubbles: true })); });
 	};
-	await change(model, "openrouter:meta/muse-ember-1.1:free");
+	await change(provider, "openrouter");
+	assert.deepEqual(f.routingWrites, []);
+	assert.ok(model.querySelector('option[value="meta/muse-ember-1.1:free"]'));
+	await change(model, "meta/muse-ember-1.1:free");
 	await change(effort, "auto");
 	assert.deepEqual(f.routingWrites, [
-		{ teacher: { model: "openrouter:meta/muse-ember-1.1:free" } },
-		{ teacher: { model: "openrouter:meta/muse-ember-1.1:free", reasoningEffort: "auto" } },
+		{ teacher: { model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" } } },
+		{ teacher: { model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" }, reasoningEffort: "auto" } },
 	]);
 });
 

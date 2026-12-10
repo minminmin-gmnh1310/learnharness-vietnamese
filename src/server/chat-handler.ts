@@ -53,7 +53,7 @@ import {
 	resolveRoleSpec,
 	resolveStudyMode,
 } from "../core/settings-resolution.ts";
-import { ModelsNotConfiguredError, ProviderKeyMissingError, modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
+import { ModelsNotConfiguredError, ProviderKeyMissingError, modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, sameAgentModel, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
@@ -363,7 +363,7 @@ export async function handleChatInput(
 	const teacherPin = routingSettings?.agentRouting?.teacher?.model;
 	const agentRoute = {
 		role: route.role, model: route.model,
-		...(route.role === "teacher" && teacherPin === `${conversation.provider}:${conversation.id}` ? { showBadge: true as const } : {}),
+		...(route.role === "teacher" && sameAgentModel(teacherPin, route.model) ? { showBadge: true as const } : {}),
 	};
 
 	// THE KEY-PRESENCE GATE (provider-key interlude, owner, 2026-09-25): a

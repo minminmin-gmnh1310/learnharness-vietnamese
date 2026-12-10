@@ -84,7 +84,7 @@ describe("POST /api/chats — the birth stamp", () => {
 	});
 
 	it("prefers the configured Teacher model while preserving its free suffix", async () => {
-		writeSettings({ version: 1, agentRouting: { teacher: { model: "openrouter:meta/muse-ember-1.1:free" } } });
+		writeSettings({ version: 1, agentRouting: { teacher: { model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" } } } });
 		const { id } = (await (await post()).json()) as { id: string };
 		assert.deepEqual(chatStore.getChat(id)?.settings, {
 			studyMode: "balanced", model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" },

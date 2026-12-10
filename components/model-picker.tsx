@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { parseAgentModelRef, resolveAgentRoute, resolveStudyMode, STUDY_MODE_REASONING, type AgentRouteSettings, type ChatSettings, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type RoutingReasoningEffort, type UserSettings } from "@/src/core";
+import { resolveAgentRoute, resolveStudyMode, STUDY_MODE_REASONING, type AgentRouteSettings, type ChatSettings, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type RoutingReasoningEffort, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -106,7 +106,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		role: sessionRole, studyMode, settings: { version: 1, models, agentRouting: routing },
 		sessionModelOverride: session.settings?.model, sessionReasoningOverride: session.settings?.thinkingLevel,
 	}) : undefined;
-	const routedTeacher = parseAgentModelRef(routing?.teacher?.model);
+	const routedTeacher = routing?.teacher?.model;
 	const override: ChatSettings | undefined = chatId
 		? session ? {
 				model: route?.model,
@@ -242,7 +242,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				if (!session) return;
 				void saveChat({ ...session.settings, model: { provider, id } });
 			} else if (routing?.teacher?.model) {
-				void saveTeacherRoute({ model: `${provider}:${id}` });
+				void saveTeacherRoute({ model: { provider, id } });
 			} else {
 				void save(composeSlotModel(models, "strong", provider, id, strong?.thinkingLevel ?? ""));
 			}

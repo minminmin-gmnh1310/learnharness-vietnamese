@@ -250,6 +250,9 @@ export function piEngineForSpec(
 		// = off on pi-ai's scale). Built-ins keep the factory clamp; custom
 		// requests re-resolve thinking against their current metadata below.
 		streamFn: (requestModel, context, options) => {
+			if (requestModel.provider !== spec.provider || requestModel.id !== spec.id) {
+				return lazyStream(model, async () => { throw new Error("The request model does not match the selected provider and model."); });
+			}
 			// Read the slot preference for every operation, not just engine creation.
 			// Unset adds NOTHING: native defaults/env and explicit caller options survive.
 			const retention = cacheRetention?.();

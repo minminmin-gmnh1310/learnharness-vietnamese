@@ -42,7 +42,7 @@ import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
-import { AGENT_ROUTING_ROLES, parseAgentModelRef, type AgentRoutingSettings } from "../core/settings.ts";
+import { AGENT_ROUTING_ROLES, sameAgentModel, type AgentRoutingSettings } from "../core/settings.ts";
 import type {
 	CatalogDefaults,
 	CatalogProvider,
@@ -286,9 +286,8 @@ export function validateChatSettings(settings: ChatSettings): SettingsValidation
 export function validateAgentRouting(settings: AgentRoutingSettings, previous?: AgentRoutingSettings): SettingsValidation {
 	for (const role of AGENT_ROUTING_ROLES) {
 		const ref = settings[role]?.model;
-		if (!ref || ref === previous?.[role]?.model) continue;
-		const selected = parseAgentModelRef(ref);
-		const model = selected && connectionModel(selected.provider, selected.id);
+		if (!ref || sameAgentModel(ref, previous?.[role]?.model)) continue;
+		const model = connectionModel(ref.provider, ref.id);
 		if (!model) return { ok: false, error: "Không tìm thấy mô hình đã chọn trong danh mục." };
 		if (role === "vision" && !model.input.includes("image")) return { ok: false, error: "Vai trò đọc ảnh cần mô hình hỗ trợ ảnh." };
 	}

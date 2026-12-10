@@ -28,10 +28,14 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 }) {
 	const { catalog } = useModelCatalog();
 	const [saving, setSaving] = useState(false);
+	const [providerDrafts, setProviderDrafts] = useState<Partial<Record<AgentRoutingRole, string>>>({});
 	const routing = settings.agentRouting;
 	async function change(role: AgentRoutingRole, patch: AgentRouteSettings) {
 		setSaving(true);
-		try { await save({ ...routing, [role]: { ...routing?.[role], ...patch } }); }
+		try {
+			const saved = await save({ ...routing, [role]: { ...routing?.[role], ...patch } });
+			if (saved && Object.hasOwn(patch, "model")) setProviderDrafts((drafts) => ({ ...drafts, [role]: undefined }));
+		}
 		finally { setSaving(false); }
 	}
 	return <div className="divide-y divide-border">
@@ -39,20 +43,36 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 			const label = AGENT_ROLE_LABELS[role];
 			const row = routing?.[role];
 			const candidates = catalog?.models.filter((model) => role !== "vision" || model.input.includes("image")) ?? [];
-			const previousGraph = role === "extractor" && !row?.model
+			const inherited = !row?.model
 				? resolveAgentRoute({ role, studyMode: "balanced", settings })?.model : undefined;
+			const provider = providerDrafts[role] ?? row?.model?.provider ?? "";
+			const modelId = provider === row?.model?.provider ? row.model.id : "";
+			const providers = [...new Set([...candidates.map((model) => model.provider), ...(row?.model ? [row.model.provider] : [])])];
+			const models = candidates.filter((model) => model.provider === provider);
 			return <div key={role} className="grid gap-2 px-3 py-2.5">
 				<div>
 					<div className="text-sm font-medium">{label}</div>
 					<p className="text-xs text-muted-foreground">{descriptions[role]}</p>
+					{inherited && !provider && <p className="break-all text-xs text-muted-foreground">Mặc định · {inherited.provider} / {inherited.id}</p>}
 				</div>
-				<div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-2">
-					<select className={fieldClass} aria-label={`Mô hình · ${label}`} disabled={saving} value={row?.model ?? ""}
-						onChange={(event) => void change(role, { model: event.currentTarget.value || undefined })}>
-						<option value="">{previousGraph ? `Mặc định (${previousGraph.id})` : role === "extractor" ? "Mặc định (cấu hình Graph hiện tại)" : "Mặc định (theo Trợ giảng)"}</option>
-						{row?.model && !candidates.some(({ provider, id }) => `${provider}:${id}` === row.model) &&
-							<option value={row.model}>{row.model}</option>}
-						{candidates.map(({ provider, id }) => <option key={`${provider}:${id}`} value={`${provider}:${id}`}>{provider} · {id}</option>)}
+				<div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
+					<select className={fieldClass} aria-label={`Nhà cung cấp · ${label}`} disabled={saving} value={provider}
+						onChange={(event) => {
+							const next = event.currentTarget.value;
+							if (!next && row?.model) void change(role, { model: undefined });
+							else setProviderDrafts((drafts) => ({ ...drafts, [role]: next || undefined }));
+						}}>
+						<option value="">Nhà cung cấp mặc định</option>
+						{providers.map((id) => <option key={id} value={id}>{id}</option>)}
+					</select>
+					<select className={fieldClass} aria-label={`Mô hình · ${label}`} disabled={saving || !provider} value={modelId}
+						onChange={(event) => {
+							const id = event.currentTarget.value;
+							if (models.some((model) => model.id === id)) void change(role, { model: { provider, id } });
+						}}>
+						<option value="" disabled>{provider ? "Chọn mô hình" : "Mô hình mặc định"}</option>
+						{modelId && !models.some((model) => model.id === modelId) && <option value={modelId}>{modelId}</option>}
+						{models.map(({ id }) => <option key={id} value={id}>{id}</option>)}
 					</select>
 					<select className={fieldClass} aria-label={`Mức suy luận · ${label}`} disabled={saving} value={row?.reasoningEffort ?? ""}
 						onChange={(event) => {

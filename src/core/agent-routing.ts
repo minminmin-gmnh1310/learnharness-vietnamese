@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { parseAgentModelRef, type AgentRoutingRole, type RoutingReasoningEffort, type StudyMode, type UserSettings } from "./settings.ts";
+import type { AgentModelRef, AgentRoutingRole, RoutingReasoningEffort, StudyMode, UserSettings } from "./settings.ts";
 import { resolveRoleSpec } from "./settings-resolution.ts";
 
 export const AGENT_ROLE_LABELS: Record<AgentRoutingRole, string> = {
@@ -14,10 +14,9 @@ export const STUDY_MODE_REASONING: Record<StudyMode, ThinkingLevel> = {
 	fast: "low", balanced: "medium", deep: "high",
 };
 
-type ModelRef = NonNullable<ReturnType<typeof parseAgentModelRef>>;
 export interface AgentRouteMetadata {
 	role: AgentRoutingRole;
-	model: ModelRef;
+	model: AgentModelRef;
 	/** Mark an explicitly routed Teacher model for the transcript badge. */
 	showBadge?: true;
 }
@@ -31,22 +30,22 @@ export function resolveAgentRoute({
 	role: AgentRoutingRole;
 	studyMode: StudyMode;
 	settings?: UserSettings | null;
-	sessionModelOverride?: ModelRef;
+	sessionModelOverride?: AgentModelRef;
 	sessionReasoningOverride?: RoutingReasoningEffort;
 	hasVisualInput?: boolean;
 	/** Retain legacy auditor and PDF pins until their new role is configured. */
 	legacyWorkload?: "auditor" | "pdfReader";
 }): ResolvedAgentRoute | undefined {
 	const routing = settings?.agentRouting;
-	if (hasVisualInput && parseAgentModelRef(routing?.vision?.model)) role = "vision";
-	const teacherModel = sessionModelOverride ?? parseAgentModelRef(routing?.teacher?.model) ?? settings?.models?.strong?.model;
+	if (hasVisualInput && routing?.vision?.model) role = "vision";
+	const teacherModel = sessionModelOverride ?? routing?.teacher?.model ?? settings?.models?.strong?.model;
 	const teacherEffort = routing?.teacher?.reasoningEffort ?? "auto";
 	const choice = routing?.[role];
 	const legacyExtractor = resolveRoleSpec("extractor", settings ?? null);
 	const graph = legacyWorkload === "auditor" ? resolveRoleSpec("auditor", settings ?? null) : legacyExtractor;
 	const pdf = legacyWorkload === "pdfReader" ? resolveRoleSpec("pdfReader", settings ?? null) : undefined;
-	const explicit = parseAgentModelRef(choice?.model);
-	let model: ModelRef | undefined;
+	const explicit = choice?.model;
+	let model: AgentModelRef | undefined;
 	let effort: RoutingReasoningEffort | undefined;
 	switch (role) {
 		case "teacher":
@@ -63,7 +62,7 @@ export function resolveAgentRoute({
 			effort = choice?.reasoningEffort ?? (!explicit ? graph?.thinkingLevel : undefined);
 			break;
 		case "background": {
-			const extractor = parseAgentModelRef(routing?.extractor?.model) ?? legacyExtractor;
+			const extractor = routing?.extractor?.model ?? legacyExtractor;
 			model = explicit ?? extractor ?? teacherModel;
 			effort = choice?.reasoningEffort ?? (explicit ? undefined : extractor ? routing?.extractor?.reasoningEffort ?? legacyExtractor?.thinkingLevel : teacherEffort);
 			break;

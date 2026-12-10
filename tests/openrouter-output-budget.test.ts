@@ -43,7 +43,7 @@ const routedIds = {
 	teacher: id, verifier: "fixture/verifier:free", vision: "fixture/vision:free",
 	extractor: "fixture/graph:free", background: "fixture/background:free",
 };
-const routing = Object.fromEntries(Object.entries(routedIds).map(([role, model]) => [role, { model: "openrouter:" + model, reasoningEffort: "auto" }]));
+const routing = Object.fromEntries(Object.entries(routedIds).map(([role, model]) => [role, { model: { provider: "openrouter", id: model }, reasoningEffort: "auto" }]));
 
 before(async () => {
 	const catalogFetch = mock.method(globalThis, "fetch", async (input: URL) => {
@@ -248,8 +248,19 @@ test("direct DeepSeek, Gemini, OpenAI and Anthropic retain their native output o
 	}
 });
 
+test("the engine refuses a same-ID model from a different provider before dispatch", async (t) => {
+	const requests = t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected dispatch"); });
+	const engine = piEngineForSpec({ provider: "deepseek", id: "deepseek-flash" });
+	for (const provider of ["claude-code", "custom", "openrouter"]) {
+		const result = await engine.streamFn({ ...engine.model, provider }, context).result();
+		assert.equal(result.stopReason, "error");
+		assert.match(result.errorMessage ?? "", /does not match the selected provider and model/);
+	}
+	assert.equal(requests.mock.callCount(), 0);
+});
+
 test("routed Settings round trip to real lesson, Practice, and image requests and retain bounded output", async (t) => {
-	assert.equal((await saveRouting({ vision: { model: "openrouter:" + id } })).status, 400);
+	assert.equal((await saveRouting({ vision: { model: { provider: "openrouter", id } } })).status, 400);
 	assert.equal((await saveRouting({ verifier: { reasoningEffort: "extreme" } })).status, 400);
 	const saved = await saveRouting(routing);
 	assert.equal(saved.status, 200, await saved.clone().text());

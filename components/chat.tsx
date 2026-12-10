@@ -55,7 +55,6 @@ import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	AGENT_ROLE_LABELS,
-	parseAgentModelRef,
 	isProviderKeyRefusal,
 	firstSourceTextParts,
 	cliContextWindowOf,
@@ -458,7 +457,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 									{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
 									{showRoute && <span data-testid="agent-route" title={`${route.model.provider}:${route.model.id}`}
 										className="inline-block max-w-full truncate rounded-sm border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
-										{AGENT_ROLE_LABELS[route.role]} · {route.model.id}
+										{AGENT_ROLE_LABELS[route.role]} · {route.model.provider} / {route.model.id}
 									</span>}
 								</Fragment>;
 							}
@@ -1141,7 +1140,7 @@ export function Chat({
 		return runSubmission(target, () => { capturedRevision = composerEditRevision.current; return { type: "text", content: { text: captured = supplied ?? textRef.current.trim(), images: [] } }; }, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
 			if (prepared.type !== "text") return false;
 			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Message text or images are required. Your input has been kept.");
-			const visual = prepared.content.images.length ? parseAgentModelRef(catalog?.agentRouting?.vision?.model) : undefined;
+			const visual = prepared.content.images.length ? catalog?.agentRouting?.vision?.model : undefined;
 			const outgoingModel = visual ? `${visual.provider}:${visual.id}` : selectedModel;
 			if (!busyRef.current && selectedModelUnavailable(catalog, outgoingModel)) { attempt.cancel(); openModelPicker(); return false; }
 			if (beforePost && !beforePost(captured)) { attempt.cancel(); return false; }

@@ -1,4 +1,4 @@
-import { chainsForSelection, formatChainLine, isStudyMode, parseAgentModelRef, resolveStudyMode } from "@/src/core";
+import { chainsForSelection, formatChainLine, isStudyMode, resolveStudyMode } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, resolveMistakeDrill, resolveSubjectAssignment, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
 	const record = readSettingsRecord();
 	const strong = record?.models?.strong;
 	const teacher = record?.agentRouting?.teacher;
-	const model = parseAgentModelRef(teacher?.model) ?? strong?.model;
+	const model = teacher?.model ?? strong?.model;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, {
 		studyMode: body.studyMode ?? (drill.ids && subject ? "fast" : subject?.defaultStudyMode) ?? resolveStudyMode(record?.general),
 		...(typeof body.interleave === "boolean" ? { interleave: body.interleave } : {}),

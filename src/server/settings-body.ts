@@ -34,7 +34,7 @@ import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
 import { isGraphExtractionLanguage, isNotesExtractionConcurrency, isOpenRouterMaxOutputTokens, isStudyMode, normalizeBaseUrl, OPENROUTER_MAX_OUTPUT_TOKENS, sanitizeDictationSettings } from "../core/settings.ts";
-import { AGENT_ROUTING_ROLES, isRoutingReasoningEffort, parseAgentModelRef, type AgentRoutingSettings } from "../core/settings.ts";
+import { AGENT_ROUTING_ROLES, isAgentModelRef, isRoutingReasoningEffort, type AgentRoutingSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -105,9 +105,9 @@ export function parseAgentRoutingBody(body: unknown): SettingsBodyResult<AgentRo
 		const row = asRecord(raw[role]);
 		if (!row) return { ok: false, error: "Cấu hình vai trò không hợp lệ." };
 		const { model, reasoningEffort } = row;
-		if (model !== undefined && model !== "" && !parseAgentModelRef(model)) return { ok: false, error: "Hãy chọn một mô hình từ danh mục." };
+		if (model !== undefined && !isAgentModelRef(model)) return { ok: false, error: "Hãy chọn nhà cung cấp và mô hình từ danh mục." };
 		if (reasoningEffort !== undefined && !isRoutingReasoningEffort(reasoningEffort)) return { ok: false, error: "Mức suy luận không hợp lệ." };
-		settings[role] = { ...(model ? { model: model as string } : {}), ...(isRoutingReasoningEffort(reasoningEffort) ? { reasoningEffort } : {}) };
+		settings[role] = { ...(model ? { model: { provider: model.provider, id: model.id } } : {}), ...(isRoutingReasoningEffort(reasoningEffort) ? { reasoningEffort } : {}) };
 	}
 	return { ok: true, settings };
 }

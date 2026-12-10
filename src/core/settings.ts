@@ -345,18 +345,32 @@ export const DEFAULT_STUDY_MODE: StudyMode = "balanced";
 export const AGENT_ROUTING_ROLES = ["teacher", "verifier", "vision", "extractor", "background"] as const;
 export type AgentRoutingRole = typeof AGENT_ROUTING_ROLES[number];
 export type RoutingReasoningEffort = ThinkingLevel | "auto";
+export type AgentModelRef = NonNullable<ChatSettings["model"]>;
 export interface AgentRouteSettings {
-	/** Provider-qualified ID. Only the first colon separates provider and model. */
-	model?: string;
+	model?: AgentModelRef;
 	reasoningEffort?: RoutingReasoningEffort;
 }
 export type AgentRoutingSettings = Partial<Record<AgentRoutingRole, AgentRouteSettings>>;
 
-export function parseAgentModelRef(value: unknown): { provider: string; id: string } | undefined {
-	if (typeof value !== "string" || /\s/.test(value)) return undefined;
-	const separator = value.indexOf(":");
-	if (separator <= 0 || separator === value.length - 1) return undefined;
-	return { provider: value.slice(0, separator), id: value.slice(separator + 1) };
+export function isAgentModelRef(value: unknown): value is AgentModelRef {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const { provider, id } = value as Partial<AgentModelRef>;
+	return typeof provider === "string" && /^[^:\s]+$/.test(provider) && typeof id === "string" && id.trim().length > 0;
+}
+
+export function sameAgentModel(a: AgentModelRef | undefined, b: AgentModelRef | undefined): boolean {
+	return a?.provider === b?.provider && a?.id === b?.id;
+}
+
+function readAgentModelRef(value: unknown): AgentModelRef | undefined {
+	// The previous on-disk format always prefixed the provider and may
+	// contain more colons in the model ID (for example an OpenRouter suffix).
+	if (typeof value === "string") {
+		const separator = value.indexOf(":");
+		if (separator <= 0) return undefined;
+		value = { provider: value.slice(0, separator), id: value.slice(separator + 1) };
+	}
+	if (isAgentModelRef(value)) return { provider: value.provider, id: value.id };
 }
 export const OPENROUTER_MAX_OUTPUT_TOKENS = 16_384;
 
@@ -727,9 +741,10 @@ function sanitizeAgentRouting(raw: unknown): AgentRoutingSettings {
 	for (const role of AGENT_ROUTING_ROLES) {
 		const row = (raw as Record<string, unknown>)[role];
 		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-		const { model, reasoningEffort } = row as AgentRouteSettings;
+		const { model: rawModel, reasoningEffort } = row as Record<string, unknown>;
+		const model = readAgentModelRef(rawModel);
 		out[role] = {
-			...(parseAgentModelRef(model) ? { model } : {}),
+			...(model ? { model } : {}),
 			...(isRoutingReasoningEffort(reasoningEffort) ? { reasoningEffort } : {}),
 		};
 	}

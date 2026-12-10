@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { CUSTOM_PROVIDER, MODEL_SLOTS, parseAgentModelRef, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
+import { CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
 import { useModelCatalog } from "@/components/model-catalog";
 
@@ -44,8 +44,8 @@ export function savedSlotsConfigured(slots: ModelCatalogResponse["slots"] | unde
 }
 
 export function newSessionModel(catalog: ModelCatalogHttpResponse | undefined, practice: boolean) {
-	return (practice ? parseAgentModelRef(catalog?.agentRouting?.verifier?.model) : undefined)
-		?? parseAgentModelRef(catalog?.agentRouting?.teacher?.model) ?? catalog?.slots.strong?.model;
+	return (practice ? catalog?.agentRouting?.verifier?.model : undefined)
+		?? catalog?.agentRouting?.teacher?.model ?? catalog?.slots.strong?.model;
 }
 
 /** Keep the last known completeness during connection invalidation, but
