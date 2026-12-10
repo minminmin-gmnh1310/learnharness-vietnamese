@@ -9,27 +9,31 @@ import { createFileCache } from "./file-cache.ts";
 
 type ScanEntry = { fingerprint: string; mistake?: Mistake };
 
+export function parseMistakeLedger(text: string): Map<string, ScanEntry> {
+	const entries = new Map<string, ScanEntry>();
+	for (const line of text.split("\n")) {
+		if (!line.trim()) continue;
+		const entry = JSON.parse(line) as ScanEntry | null;
+		if (!entry || typeof entry.fingerprint !== "string" || !entry.fingerprint || entries.has(entry.fingerprint)
+			|| (entry.mistake !== undefined && typeof entry.mistake?.id !== "string")) {
+			throw new Error("Invalid mistakes.jsonl entry");
+		}
+		entries.set(entry.fingerprint, entry);
+	}
+	return entries;
+}
+
 export function createMistakeStore(file: string): MistakeStore {
 	const cache = createFileCache<Map<string, ScanEntry>>();
 
 	function load() {
-		const entries = new Map<string, ScanEntry>();
 		let text: string;
 		try { text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8"); }
 		catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return entries;
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Map<string, ScanEntry>();
 			throw error;
 		}
-		for (const line of text.split("\n")) {
-			if (!line.trim()) continue;
-			const entry = JSON.parse(line) as ScanEntry | null;
-			if (!entry || typeof entry.fingerprint !== "string" || !entry.fingerprint || entries.has(entry.fingerprint)
-				|| (entry.mistake !== undefined && typeof entry.mistake?.id !== "string")) {
-				throw new Error("Invalid mistakes.jsonl entry");
-			}
-			entries.set(entry.fingerprint, entry);
-		}
-		return entries;
+		return parseMistakeLedger(text);
 	}
 
 	const read = () => cache.read(file, load) ?? load();

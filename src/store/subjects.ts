@@ -22,6 +22,10 @@ function load(): Ledger {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, subjects: [] };
 		throw error;
 	}
+	return parseSubjectLedger(text);
+}
+
+export function parseSubjectLedger(text: string): Ledger {
 	const data = JSON.parse(text) as Ledger | null;
 	if (data?.version !== 1 || !Array.isArray(data.subjects) || data.subjects.some((subject) => (
 		!subject || typeof subject.id !== "string" || typeof subject.name !== "string" ||

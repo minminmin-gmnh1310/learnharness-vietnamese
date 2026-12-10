@@ -14,6 +14,10 @@ import { subjectFileKey, subjectGraphSources } from "./subject-graph-sources.ts"
 const globalSyncs = globalThis as typeof globalThis & { __lhSubjectGraphSyncs?: Set<string> };
 const running = globalSyncs.__lhSubjectGraphSyncs ??= new Set();
 
+export function hasRunningSubjectSync(): boolean {
+	return running.size > 0;
+}
+
 async function readAttachedFile(source: SubjectSource): Promise<Uint8Array> {
 	// Reapply the current file-access policy on every sync, before opening
 	// anything. The path comes only from the saved Subject, never the POST body.

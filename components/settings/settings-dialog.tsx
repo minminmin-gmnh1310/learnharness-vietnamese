@@ -50,6 +50,7 @@ import {
 import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
+import { BackupSettings } from "./backup-settings.tsx";
 import { StudyModeSelect } from "@/components/study-mode-control";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
@@ -532,6 +533,7 @@ export function SettingsDialogBody({
 											updateGeneral({ autoUpdate: on })
 										}
 									/>
+									<BackupSettings initial={record.backup} />
 								</SettingsSection>
 							)}
 							{active === "keys" && (

@@ -11,6 +11,10 @@ type ScanOptions = { fromIndex?: number; signal?: AbortSignal };
 const scanQueues = (globalThis as typeof globalThis & { __lhMistakeScans?: Map<string, Promise<number>> })
 	.__lhMistakeScans ??= new Map();
 
+export function hasRunningMistakeScan(): boolean {
+	return scanQueues.size > 0;
+}
+
 export function createMistakeScanner(deps: { chatStore: ChatStore; mistakeStore: MistakeStore }, analyze: Analyze) {
 	async function run(sessionId: string, { fromIndex, signal }: ScanOptions) {
 		signal?.throwIfAborted();

@@ -34,7 +34,7 @@ const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Le
 /** Separate strict view: the ordinary settings API keeps its historical
  * null/default behavior, but source access must distinguish absent prefs
  * from existing corrupt/unreadable settings. Never expose raw JSON/errors. */
-function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
+export function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: FILE_ACCESS_ERROR };
 	const agent = (raw as Record<string, unknown>).agent;
 	if (agent === undefined) return { ok: true, settings: { restricted: false, folders: [] } };

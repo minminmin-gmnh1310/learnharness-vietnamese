@@ -110,3 +110,7 @@ export function isTurnRunning(chatId: string): boolean {
 	}
 	return true;
 }
+
+export function hasRunningTurns(): boolean {
+	return [...inFlight.keys()].some(isTurnRunning);
+}

@@ -46,6 +46,7 @@ interface SideRun {
 	settled: Promise<void>;
 }
 export interface SideChatService {
+	hasRunningWork(): boolean;
 	list(chatId: string): { threads: SideChatThread[]; answering: Record<string, string> } | null;
 	ask(chatId: string, input: SideAskInput): Promise<Response>;
 	watch(chatId: string, threadId: string): Response;
@@ -260,7 +261,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 	function stopAll(chatId: string): void {
 		for (const [key, run] of runs) if (key.startsWith(`${chatId}\u0000`)) run.controller.abort();
 	}
-	return { list, ask, watch, snapshot, setOpen, stop, stopAll,
+	return { list, ask, watch, snapshot, setOpen, stop, stopAll, hasRunningWork: () => runs.size > 0,
 		settled: (chatId, threadId) => runs.get(runKey(chatId, threadId))?.settled ?? Promise.resolve() };
 }
 
