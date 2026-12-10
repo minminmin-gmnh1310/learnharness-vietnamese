@@ -43,11 +43,13 @@ import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
+import { resolveAgentRoute } from "../core/agent-routing.ts";
+import type { ChatRecord } from "../core/contracts/chat.ts";
+import { resolveSessionAgentRoute } from "./chat-routing.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
-	resolveConversationSpec,
 	resolveRoleSpec,
 	resolveStudyMode,
 } from "../core/settings-resolution.ts";
@@ -64,7 +66,7 @@ import { buildSubjectMemory } from "./subject-memory.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
-import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
+import { awaitCompaction, ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
@@ -121,8 +123,8 @@ const jobRunner = createJobRunner({
 	// override → slot → NOTHING — read FRESH per job (a settings PUT
 	// between dispatch and spawn lands); an empty chain flows through as
 	// undefined and the runner refuses the spawn honestly.
-	engineFor: (role) =>
-		resolveEngine(role),
+	engineFor: (role, chatId) =>
+		resolveEngine(role, chatId),
 	// Key-presence gate (provider-key interlude, 2026-09-25): the runner
 	// reads the resolved engine's provider and asks THIS check (the agent
 	// layer may not read the key store); a missing key refuses the spawn
@@ -160,8 +162,8 @@ export const extraction = createExtractionPipeline({
 	// role override → slot → NOTHING — read FRESH per stage call; an empty
 	// chain flows through as undefined and the pipeline refuses the run
 	// with the typed ModelsNotConfiguredError. Direct test values still win.
-	engineFor: (role) =>
-		resolveEngine(role),
+	engineFor: (role, chatId) =>
+		resolveEngine(role, chatId),
 	// Key-presence gate (provider-key interlude, 2026-09-25): same check
 	// the job runner gets — a stage engine whose provider key is gone
 	// refuses BEFORE any batch runs (the typed throw), never mid-run.
@@ -170,14 +172,14 @@ export const extraction = createExtractionPipeline({
 });
 
 export const scanMistakes = createMistakeScanner(stores, async (chatId, evidence, signal) => {
-	const provider = resolveStageProvider("extractor");
-	if (!provider) throw new ModelsNotConfiguredError([ROLE_SLOT.extractor]);
+	const route = backgroundRoute(stores.chatStore.getChat(chatId));
+	if (!route) throw new ModelsNotConfiguredError([ROLE_SLOT.extractor]);
+	const provider = route.model.provider;
 	if (isSubscriptionProvider(provider) || provider === "chatgpt") await refreshConnectionCatalog(provider);
-	const engine = resolveEngine("extractor");
-	if (!engine) throw new ModelsNotConfiguredError([ROLE_SLOT.extractor]);
-	if (!providerKeyPresent(engine.model.provider)) {
-		throw new ProviderKeyMissingError(engine.model.provider, [ROLE_SLOT.extractor]);
+	if (!providerKeyPresent(provider)) {
+		throw new ProviderKeyMissingError(provider, [ROLE_SLOT.extractor]);
 	}
+	const engine = piEngineForSpec({ ...route.model, thinkingLevel: route.thinkingLevel }, true, undefined, retentionForSlot("cheap"), backgroundOutput);
 	return analyzeMistakes(chatId, evidence, engine, signal);
 });
 
@@ -198,12 +200,39 @@ setTurnRunner(async (chatId, input) => {
  *  flows through to the per-need refusal gates (runner/extraction), read
  *  FRESH so a settings PUT between dispatch and spawn lands. */
 function resolveStageProvider(role: ModelRole): string | undefined {
-	return resolveRoleSpec(role, stores.settingsStore.readSettings())?.provider;
+	return resolveWorkloadSpec(role)?.provider;
 }
 
-function resolveEngine(role: ModelRole): PiEngine | undefined {
-	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
-	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role]), { readMaxOutputTokens: readOpenRouterMaxOutputTokens }) : undefined;
+function resolveWorkloadSpec(role: ModelRole, chatId?: string) {
+	const settings = stores.settingsStore.readSettings();
+	if (role !== "extractor" && role !== "auditor" && role !== "pdfReader") return resolveRoleSpec(role, settings);
+	const chat = chatId ? stores.chatStore.getChat(chatId) : undefined;
+	const route = resolveAgentRoute({
+		role: role === "pdfReader" ? "vision" : "extractor", settings, studyMode: resolveStudyMode(chat ? chat.settings : settings?.general),
+		sessionModelOverride: role === "pdfReader" ? chat?.settings?.model : undefined,
+		legacyWorkload: role === "extractor" ? undefined : role,
+	});
+	return route && { ...route.model, thinkingLevel: route.thinkingLevel };
+}
+
+const backgroundOutput = { readMaxOutputTokens: readOpenRouterMaxOutputTokens };
+
+function resolveEngine(role: ModelRole, chatId?: string): PiEngine | undefined {
+	const spec = resolveWorkloadSpec(role, chatId);
+	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role]), backgroundOutput) : undefined;
+}
+
+function backgroundRoute(record: ChatRecord | null | undefined) {
+	const settings = stores.settingsStore.readSettings();
+	return resolveAgentRoute({ role: "background", settings, studyMode: resolveStudyMode(record ? record.settings : settings?.general), sessionModelOverride: record?.settings?.model });
+}
+
+function resolveCompactionEngine(record: ChatRecord): PiEngine | undefined {
+	const route = backgroundRoute(record);
+	if (!route || !connectionBackgroundAllowed(route.model.provider) || !providerKeyPresent(route.model.provider)) return undefined;
+	try {
+		return piEngineForSpec({ ...route.model, thinkingLevel: route.thinkingLevel }, true, undefined, retentionForSlot("cheap"), backgroundOutput);
+	} catch { return undefined; }
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation,
@@ -323,12 +352,19 @@ export async function handleChatInput(
 	// write-ahead persist (nothing durable changes), and every downstream
 	// resolution (jobs/extraction gate per-need on their own tiers).
 	const effective = effectiveSettings();
-	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
-	if (!conversation) {
+	const routingSettings = stores.settingsStore.readSettings();
+	const route = resolveSessionAgentRoute(record, input, routingSettings);
+	if (!route) {
 		const envelope = modelsNotConfigured(["strong"]);
 		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
 		return Response.json(envelope, { status: 503 });
 	}
+	const conversation = { ...route.model, thinkingLevel: route.thinkingLevel };
+	const teacherPin = routingSettings?.agentRouting?.teacher?.model;
+	const agentRoute = {
+		role: route.role, model: route.model,
+		...(route.role === "teacher" && teacherPin === `${conversation.provider}:${conversation.id}` ? { showBadge: true as const } : {}),
+	};
 
 	// THE KEY-PRESENCE GATE (provider-key interlude, owner, 2026-09-25): a
 	// pinned model is not enough — its PROVIDER's key must be present, or
@@ -374,14 +410,12 @@ export async function handleChatInput(
 		noDispatch: (kind) => requestCycle?.noDispatch(kind),
 	};
 	let conversationEngine: PiEngine;
-	let compactionEngine: PiEngine;
 	try {
-		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"), openRouterOutput);
-		compactionEngine = piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"), openRouterOutput);
+		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot(route.role === "vision" ? "vision" : "strong"), openRouterOutput);
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
-	const capturedConversation = JSON.stringify(conversation);
+	const capturedRoute = JSON.stringify(route);
 	try {
 		switch (input.type) {
 			case "text": case "thinking":
@@ -428,12 +462,15 @@ export async function handleChatInput(
 	};
 	const sideBudgetError = () => new Error(SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
-	await ensureCompacted(
+	const compactionEngine = resolveCompactionEngine(record);
+	if (!compactionEngine) await awaitCompaction(chatId);
+	else await ensureCompacted(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
-			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
-			modelId: modelIdForCompaction,
+			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(compactionEngine.model.provider),
+			modelId: `${compactionEngine.model.provider}:${compactionEngine.model.id}`,
+			contextModel: conversationEngine.model,
 			kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
@@ -492,9 +529,9 @@ export async function handleChatInput(
 		if (record.createdAt !== capturedSession.createdAt || record.kind !== capturedSession.kind) return false;
 		try {
 			if (checkModel) {
-				const spec = resolveConversationSpec(record.settings, effectiveSettings().models.strong);
-				if (!spec || JSON.stringify(spec) !== capturedConversation) return false;
-				const checked = piEngineForSpec(spec, () => callPurpose.background, lifecycle, retentionForSlot("strong"), openRouterOutput);
+				const currentRoute = resolveSessionAgentRoute(record, input, stores.settingsStore.readSettings());
+				if (!currentRoute || JSON.stringify(currentRoute) !== capturedRoute) return false;
+				const checked = piEngineForSpec({ ...currentRoute.model, thinkingLevel: currentRoute.thinkingLevel });
 				if (submissionImagePolicyKey(checked) !== capturedPolicy || checked.level !== conversationEngine.level) return false;
 			}
 			assertPluginQuestionInputAllowed(record.messages, input);
@@ -864,6 +901,7 @@ export async function handleChatInput(
 		providerEventNote(chatId, "turn", `run start (base: ${agentMessages.length} messages)`);
 		const handle = runPiTurn({
 			agent: constructed,
+			agentRoute,
 			requestCycle,
 			// The next-turn SDK hook covers internal calls. The steering poll
 			// supplies the same fresh cargo on the first/recovery call, with
@@ -914,7 +952,7 @@ export async function handleChatInput(
 				// Unadmitted reference entries cannot become delivery watermarks
 				// merely because a local/provider refusal settled the running turn.
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
-				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
+				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted, agentRoute);
 				if (!isAborted && !callPurpose.background && (record.kind === "practice" || ["answer", "retry", "continue"].includes(input.type))
 					&& stamped.some((message) => message.role === "assistant"
 					&& message.stopReason !== "error" && message.stopReason !== "aborted")) {
@@ -982,26 +1020,23 @@ export async function handleChatInput(
 				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
-						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
-						if (!spec || !connectionBackgroundAllowed(spec.provider)) return null;
-						let kickEngine: PiEngine;
-						try {
-							kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong"), { readMaxOutputTokens: readOpenRouterMaxOutputTokens });
-						} catch { return null; }
-						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord) return null;
+						const kickEngine = resolveCompactionEngine(freshRecord);
+						if (!kickEngine) return null;
+						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshSubject = freshRecord.subjectId ? stores.subjectStore.get(freshRecord.subjectId) : null;
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
-							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
+							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(kickEngine.model.provider),
 							modelId: kickModelId,
+							contextModel: conversationEngine.model,
 							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
 							includeReasoning: fresh.compaction.includeReasoning,
 							thresholdTokens: effectiveThresholdTokens(
 								fresh.compaction?.thresholdTokens,
-								catalogContextLimits().get(kickModelId),
+								catalogContextLimits().get(modelIdForCompaction),
 							),
 							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher", undefined,
 								resolveStudyMode(freshRecord.settings), freshSubject,

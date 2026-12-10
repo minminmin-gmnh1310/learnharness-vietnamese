@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogResponse } from "@/src/core";
+import { CUSTOM_PROVIDER, MODEL_SLOTS, parseAgentModelRef, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
 import { useModelCatalog } from "@/components/model-catalog";
 
@@ -43,13 +43,18 @@ export function savedSlotsConfigured(slots: ModelCatalogResponse["slots"] | unde
 	return MODEL_SLOTS.every((slot) => !!slots?.[slot]?.model);
 }
 
+export function newSessionModel(catalog: ModelCatalogHttpResponse | undefined, practice: boolean) {
+	return (practice ? parseAgentModelRef(catalog?.agentRouting?.verifier?.model) : undefined)
+		?? parseAgentModelRef(catalog?.agentRouting?.teacher?.model) ?? catalog?.slots.strong?.model;
+}
+
 /** Keep the last known completeness during connection invalidation, but
  * follow ordinary slot repairs as soon as their shared snapshot arrives. */
 export function useModelSetup(initialConfigured: boolean) {
 	const { catalog } = useModelCatalog();
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
-	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
-	useEffect(() => { if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots)); }, [catalog]);
+	const configured = catalog ? !!catalog.agentRouting?.teacher?.model || savedSlotsConfigured(catalog.slots) : lastConfigured;
+	useEffect(() => { if (catalog) setLastConfigured(configured); }, [catalog, configured]);
 	return { catalog, configured, zeroKeys: catalog ? !catalog.providers.some((p) => p.keyPresent) : false };
 }
 

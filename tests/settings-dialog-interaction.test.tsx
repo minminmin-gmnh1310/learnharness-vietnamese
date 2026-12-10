@@ -18,7 +18,7 @@ const byTest = (id: string) => {
 	return element;
 };
 
-function fixture() {
+function fixture({ routing = false } = {}) {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const globals = { React, window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -32,14 +32,22 @@ function fixture() {
 		}
 	};
 	let settingsReads = 0;
-	globalThis.fetch = async input => {
+	const routingWrites: unknown[] = [];
+	globalThis.fetch = async (input, init) => {
 		if (String(input) === "/api/settings") {
 			settingsReads++;
 			return Response.json({ settings: { version: 1 } });
 		}
 		if (String(input) === "/api/keys") return Response.json({ keys: [], providers: [] });
 		if (String(input) === "/api/settings/prompts") return Response.json({ prober: [], teacher: [], practice: [] });
-		if (String(input) === "/api/models") return Response.json({ models: [], slots: {}, providers: [] });
+		if (String(input) === "/api/models") return Response.json({
+			models: routing ? [{ provider: "openrouter", id: "meta/muse-ember-1.1:free", input: ["text"] }] : [], slots: {}, providers: [],
+		});
+		if (String(input) === "/api/settings/agentRouting" && init?.method === "PUT") {
+			const agentRouting = JSON.parse(String(init.body));
+			routingWrites.push(agentRouting);
+			return Response.json({ settings: { version: 1, agentRouting } });
+		}
 		if (String(input) === "/api/search") return Response.json({ available: false });
 		if (String(input) === "/api/backup/status") return Response.json({ settings: BACKUP_DEFAULTS, snapshots: [], directoryAvailable: false, running: false });
 		return Response.json({});
@@ -66,6 +74,7 @@ function fixture() {
 		controller: () => controller,
 		closeCalls,
 		settingsReads: () => settingsReads,
+		routingWrites,
 		outcome(next: CloseOutcome) { outcome = next; },
 		async mount() {
 			await act(async () => root!.render(<InteractionLayersProvider><SettingsDialogProvider><Harness /></SettingsDialogProvider></InteractionLayersProvider>));
@@ -97,6 +106,26 @@ it("General Settings describes the blank OpenRouter output budget and its bounds
 	assert.equal(field.getAttribute("max"), "16384");
 	const help = document.getElementById(field.getAttribute("aria-describedby")!);
 	assert.match(help?.textContent ?? "", /Học nhanh 4\.096, Học cân bằng 8\.192, Học sâu 16\.384/);
+});
+
+it("Agent Routing settings displays five roles and saves the exact free ID and Auto preference", async () => {
+	const f = fixture({ routing: true });
+	await f.mount(); await f.open("agentRouting");
+	const panel = byTest("section-agentRouting");
+	assert.equal(panel.querySelectorAll("select").length, 10);
+	const model = panel.querySelector<HTMLSelectElement>('select[aria-label="Mô hình · Trợ giảng chính"]')!;
+	const effort = panel.querySelector<HTMLSelectElement>('select[aria-label="Mức suy luận · Trợ giảng chính"]')!;
+	assert.ok(model.querySelector('option[value="openrouter:meta/muse-ember-1.1:free"]'));
+	const change = async (control: HTMLSelectElement, value: string) => {
+		Object.defineProperty(control, "value", { configurable: true, value });
+		await act(async () => { control.dispatchEvent(new window.Event("change", { bubbles: true })); });
+	};
+	await change(model, "openrouter:meta/muse-ember-1.1:free");
+	await change(effort, "auto");
+	assert.deepEqual(f.routingWrites, [
+		{ teacher: { model: "openrouter:meta/muse-ember-1.1:free" } },
+		{ teacher: { model: "openrouter:meta/muse-ember-1.1:free", reasoningEffort: "auto" } },
+	]);
 });
 
 it("Settings remains painted, mounted and stateful beneath a child; one Escape restores only Settings", async () => {

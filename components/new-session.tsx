@@ -11,7 +11,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar";
 import { SetupDialog } from "@/components/setup-dialog";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, selectedModelUnavailable, newSessionModel, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
@@ -316,7 +316,7 @@ export function NewSession({ initialConfigured, mode = "teach", subjectId, subje
 			setSetupOpen(true);
 			return;
 		}
-		const strong = catalog?.slots.strong?.model;
+		const strong = newSessionModel(catalog, mode === "practice");
 		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
 			openModelPicker();
 			return; // The learner replaces it explicitly, then sends again.
@@ -325,7 +325,7 @@ export function NewSession({ initialConfigured, mode = "teach", subjectId, subje
 		setBusy(true);
 		setStartError(false);
 		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), subjectId)
+			starterRef.current, JSON.stringify(strong), subjectId)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }

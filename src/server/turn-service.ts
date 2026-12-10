@@ -65,6 +65,7 @@ export function persistTurn(
 	baseCount: number,
 	turnMessages: readonly AgentMessage[],
 	isAborted: boolean,
+	agentRoute?: import("../core/agent-routing.ts").AgentRouteMetadata,
 ): LhMessage[] {
 	try {
 		const record = chatStore.getChat(chatId);
@@ -80,7 +81,8 @@ export function persistTurn(
 			) {
 				continue;
 			}
-			stamped.push(message.id ? message : ({ ...message, id: newMessageId() } as LhMessage));
+			const routed = message.role === "assistant" && agentRoute ? { ...message, agentRoute } : message;
+			stamped.push(routed.id ? routed : { ...routed, id: newMessageId() });
 		}
 		const tree = record.tree;
 		const blocks = planBlocksFor(record.messages, stamped, tree, [

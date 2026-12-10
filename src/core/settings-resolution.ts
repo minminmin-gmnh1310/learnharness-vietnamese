@@ -129,7 +129,7 @@ export function resolveConversationSpec(
 	return {
 		provider: model.provider,
 		id: model.id,
-		thinkingLevel: chat?.thinkingLevel ?? strong?.thinkingLevel,
+		thinkingLevel: chat?.thinkingLevel === "auto" ? undefined : chat?.thinkingLevel ?? strong?.thinkingLevel,
 	};
 }
 

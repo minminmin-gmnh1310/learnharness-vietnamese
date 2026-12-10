@@ -74,6 +74,7 @@ export type TurnWireEvent =
 	| { type: "error"; errorText: string };
 
 export interface PiTurnSpec {
+	agentRoute?: import("../../core/agent-routing.ts").AgentRouteMetadata;
 	/** Fresh reference cargo for an already-selected native run, including
 	 * an admission-recovery run. This hook never schedules a run itself. */
 	beforeCycle?: () => void;
@@ -258,7 +259,10 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		if (uniqued) {
 			const wire: TurnWireEvent = uniqued.type === "message_update"
 				? { type: "message_update", message: uniqued.message } : uniqued;
-			send(wire);
+			if (spec.agentRoute && (wire.type === "message_start" || wire.type === "message_update" || wire.type === "message_end") && wire.message.role === "assistant") {
+				const message = { ...wire.message, agentRoute: spec.agentRoute };
+				send({ ...wire, message });
+			} else send(wire);
 		}
 		if (event.type === "message_end") {
 			const m = event.message as { role?: string; stopReason?: string } | undefined;

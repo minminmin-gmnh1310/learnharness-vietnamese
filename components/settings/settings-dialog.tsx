@@ -55,6 +55,7 @@ import { UpdateSettings } from "./update-settings.tsx";
 import { BackupSettings } from "./backup-settings.tsx";
 import { StudyModeSelect } from "@/components/study-mode-control";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
+import { AgentRoutingSettingsPanel } from "./agent-routing-settings.tsx";
 import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
@@ -74,6 +75,7 @@ import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 const SECTIONS = [
 	{ id: "keys", label: "Providers", icon: KeyIcon },
 	{ id: "agent", label: "Agent", icon: BotIcon },
+	{ id: "agentRouting", label: "Định tuyến Agent", icon: WaypointsIcon },
 	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
 	{ id: "graph", label: "Graph", icon: WaypointsIcon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
@@ -317,7 +319,7 @@ export function SettingsDialogBody({
 	 *  schema mistake caught by the validation surface). */
 	const write = useCallback(
 		async (
-			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction",
+			section: "general" | "agent" | "agentRouting" | "models" | "appearance" | "graph" | "compaction",
 			body: object,
 			confirms?: (stored: UserSettings) => boolean,
 		): Promise<boolean> => {
@@ -571,6 +573,11 @@ export function SettingsDialogBody({
 							{active === "keys" && (
 								<SettingsSection title="Providers" testid="section-keys">
 									<KeysSection initialRow={initialRow ?? undefined} />
+								</SettingsSection>
+							)}
+							{active === "agentRouting" && (
+								<SettingsSection title="Định tuyến Agent" testid="section-agentRouting">
+									<AgentRoutingSettingsPanel settings={record} save={(next) => write("agentRouting", next)} />
 								</SettingsSection>
 							)}
 							{active === "agent" && (

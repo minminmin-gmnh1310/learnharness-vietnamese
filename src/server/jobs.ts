@@ -71,8 +71,9 @@ import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
-import { stores, effectiveSettings } from "./stores.ts";
-import { resolveConversationSpec } from "../core/settings-resolution.ts";
+import { stores } from "./stores.ts";
+import { resolveStudyMode } from "../core/settings-resolution.ts";
+import { resolveAgentRoute } from "../core/agent-routing.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -260,7 +261,12 @@ function queueSteer(chatId: string, steer: SteerMessage, first = false): QueuedS
  *  coalescing). */
 export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean {
 	if (agent && state().automaticDeferred.has(agent)) return false;
-	const provider = agent?.state?.model?.provider ?? resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
+	if (agent?.state?.model) return connectionBackgroundAllowed(agent.state.model.provider);
+	const chat = stores.chatStore.getChat(chatId);
+	const provider = resolveAgentRoute({
+		role: chat?.kind === "practice" ? "verifier" : "teacher", studyMode: resolveStudyMode(chat?.settings),
+		settings: stores.settingsStore.readSettings(), sessionModelOverride: chat?.settings?.model,
+	})?.model.provider;
 	return connectionBackgroundAllowed(provider);
 }
 

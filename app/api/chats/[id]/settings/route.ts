@@ -1,3 +1,4 @@
+import { resolveAgentRoute, resolveStudyMode } from "@/src/core";
 import {
 	clampChatLevel,
 	effectiveSettings,
@@ -57,10 +58,15 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 	// Clamp-on-write (owner, interlude 2026-09-22): a pinned thinking
 	// level never rejects — it clamps to the named model's nearest
 	// supported (body model, else the record's strong slot).
-	const settings = clampChatLevel({
+	const next = {
 		...parsed.settings,
 		...(parsed.settings.interleave === undefined && chat.settings?.interleave !== undefined ? { interleave: chat.settings.interleave } : {}),
-	}, effectiveSettings().models.strong);
+	};
+	const route = resolveAgentRoute({
+		role: chat.kind === "practice" ? "verifier" : "teacher",
+		studyMode: resolveStudyMode(next), settings: stores.settingsStore.readSettings(), sessionModelOverride: next.model,
+	});
+	const settings = clampChatLevel(next, effectiveSettings().models.strong, route?.model);
 	stores.chatStore.saveSettings(id, settings, subjectId);
 	return Response.json({ settings, subjectId: subjectId === undefined ? chat.subjectId ?? null : subjectId });
 }

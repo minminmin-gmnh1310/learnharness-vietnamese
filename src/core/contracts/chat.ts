@@ -5,10 +5,9 @@
  * is owned outright by its stream — cross-domain schema changes go through
  * master. Pure types + protocol docs + tiny pure helpers. See docs/archive/vision.md.
  */
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
-import type { StudyMode } from "../settings.ts";
+import type { RoutingReasoningEffort, StudyMode } from "../settings.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
 
@@ -75,7 +74,7 @@ export interface ChatSettings {
 	model?: { provider: string; id: string };
 	/** pi thinking level — must be in the chosen model's supported list
 	 *  (getSupportedThinkingLevels; enforced by the settings route). */
-	thinkingLevel?: ThinkingLevel;
+	thinkingLevel?: RoutingReasoningEffort;
 }
 
 

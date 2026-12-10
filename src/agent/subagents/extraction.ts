@@ -859,7 +859,7 @@ export interface ExtractionModels {
 	 *  stages lands). BYOK (owner, 2026-09-22): the chain (role override →
 	 *  slot → NOTHING) may end EMPTY → undefined; the front doors refuse
 	 *  with ModelsNotConfiguredError before any stage runs. */
-	engineFor?: (role: ModelRole) => PiEngine | undefined;
+	engineFor?: (role: ModelRole, chatId?: string) => PiEngine | undefined;
 	/** Key-presence gate (provider-key interlude, 2026-09-25): given a
 	 *  stage engine's provider + the role's slot tier, the injected check
 	 *  returns the refusal envelope when the provider's key is missing
@@ -1036,8 +1036,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	// stage call server-side) — the job runner's exact treatment. undefined
 	// = the BYOK chain came up empty; the front-door guards turn that into
 	// an honest refusal.
-	const stageEngine = (role: ModelRole, override?: PiEngine): PiEngine | undefined =>
-		override ?? deps.engineFor?.(role);
+	const stageEngine = (role: ModelRole, override?: PiEngine, chatId?: string): PiEngine | undefined =>
+		override ?? deps.engineFor?.(role, chatId);
 	/** The per-need refusal guard: which slot tiers the pipeline's stages
 	 *  found unset (test values count as configured — they ARE engines),
 	 *  and whether a configured stage's provider key is gone (provider-key
@@ -1231,7 +1231,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const t0 = performance.now();
 
 		const findings = await runExtractor(
-			stageEngine("extractor", deps.extractor),
+			stageEngine("extractor", deps.extractor, sourceId),
 			sourceId,
 			language,
 			subjectSources !== undefined,
@@ -1270,7 +1270,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const preferredIds = new Set(subjectSources ? scopeSubjectGraph(graph, subjectSources).nodes.map(({ id }) => id) : []);
 		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions, preferredIds, graph.nodes);
 		const auditResult = await runAuditor(
-			stageEngine("auditor", deps.auditor),
+			stageEngine("auditor", deps.auditor, "chatId" in source ? source.chatId : undefined),
 			sourceId,
 			language,
 			subjectSources !== undefined,

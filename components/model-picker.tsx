@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { resolveStudyMode, type ChatSettings, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type UserSettings } from "@/src/core";
+import { parseAgentModelRef, resolveAgentRoute, resolveStudyMode, STUDY_MODE_REASONING, type AgentRouteSettings, type ChatSettings, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type RoutingReasoningEffort, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -15,7 +15,7 @@ import { Hint } from "@/components/ui/hint";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
-import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
+import { THINKING_LABEL } from "@/components/thinking-default";
 
 /** provider:id → known contextWindow over the cached catalog, mirroring
  * the server's catalogContextLimits join. CLI aliases have no global
@@ -99,12 +99,20 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// this session's identity (including to the Send guard). Draft mode is
 	// the strong slot itself.
 	const strong = models?.strong;
+	const routing = catalog?.agentRouting;
+	const studyMode = resolveStudyMode(session?.settings);
+	const sessionRole = session?.kind === "practice" ? "verifier" : "teacher";
+	const route = session ? resolveAgentRoute({
+		role: sessionRole, studyMode, settings: { version: 1, models, agentRouting: routing },
+		sessionModelOverride: session.settings?.model, sessionReasoningOverride: session.settings?.thinkingLevel,
+	}) : undefined;
+	const routedTeacher = parseAgentModelRef(routing?.teacher?.model);
 	const override: ChatSettings | undefined = chatId
 		? session ? {
-				model: session.settings?.model ?? strong?.model,
-				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
+				model: route?.model,
+				thinkingLevel: session.settings?.thinkingLevel,
 			} : undefined
-		: strong;
+		: { model: routedTeacher ?? strong?.model, thinkingLevel: routing?.teacher?.reasoningEffort };
 	const effectiveId = override?.model?.id;
 	const effectiveProvider = override?.model?.provider;
 	useEffect(() => {
@@ -115,11 +123,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		(m) => m.id === effectiveId && m.provider === effectiveProvider,
 	);
 	const levels = entry?.supportedLevels ?? [];
-	// Legacy display (chunk 2 item 4, owner): a record with a model but no
-	// stored level shows the RESOLVED level — the ordering's first supported
-	// — because that is exactly what the engine build would run. Display-
-	// only: the record stays unset until a fresh pick populates it.
-	const effectiveLevel = storedLevel ?? (entry ? defaultOrderLevel(levels) : undefined);
+	const preference = storedLevel ?? routing?.[sessionRole]?.reasoningEffort ?? routing?.teacher?.reasoningEffort ?? "auto";
+	const effectiveLevel = chatId ? route?.thinkingLevel : preference === "auto" ? STUDY_MODE_REASONING[studyMode] : preference;
 
 	// The intuitive dropdown contract (owner, stats-control round 1): any
 	// click outside the open menu — or an Esc keypress — closes it. The
@@ -216,22 +221,38 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		[chatId],
 	);
 
-	// One apply seam over both write paths: a pick names provider + id +
-	// level; chat mode writes the session's own record (any pick pins it),
-	// draft mode composes the strong slot (siblings preserved,
-	// replace-whole-section discipline).
+	const saveTeacherRoute = useCallback(async (change: AgentRouteSettings) => {
+		setError(null);
+		try {
+			const response = await fetch("/api/settings/agentRouting", {
+				method: "PUT", headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ...routing, teacher: { ...routing?.teacher, ...change } }),
+			});
+			if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Không lưu được định tuyến.");
+			notifySettingsSaved("agentRouting");
+			setOpen(null);
+		} catch (error) {
+			setError(error instanceof Error ? error.message : "Không lưu được định tuyến.");
+		}
+	}, [routing]);
+
 	const apply = useCallback(
-		(provider: string, id: string, level: ThinkingLevel | undefined) => {
+		(provider: string, id: string) => {
 			if (chatId) {
 				if (!session) return;
-				void saveChat({ ...session.settings, model: { provider, id }, thinkingLevel: level });
+				void saveChat({ ...session.settings, model: { provider, id } });
+			} else if (routing?.teacher?.model) {
+				void saveTeacherRoute({ model: `${provider}:${id}` });
 			} else {
-				// composeSlotModel's empty-string convention: no level = unset.
-				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
+				void save(composeSlotModel(models, "strong", provider, id, strong?.thinkingLevel ?? ""));
 			}
 		},
-		[chatId, models, save, saveChat, session],
+		[chatId, models, routing, save, saveChat, saveTeacherRoute, session, strong?.thinkingLevel],
 	);
+	const applyThinking = useCallback((level: RoutingReasoningEffort | undefined) => {
+		if (chatId && session) void saveChat({ ...session.settings, thinkingLevel: level });
+		else if (!chatId) void saveTeacherRoute({ reasoningEffort: level });
+	}, [chatId, saveChat, saveTeacherRoute, session]);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
 	// universal command convention); Shift+Tab cycles the thinking level
@@ -255,27 +276,13 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 			const idx = effectiveLevel === undefined ? -1 : levels.indexOf(effectiveLevel);
 			const next = levels[(idx + 1) % levels.length];
 			if (next === undefined) return;
-			apply(effectiveProvider ?? "", effectiveId ?? "", next);
+			applyThinking(next);
 		};
 		window.addEventListener("lh:kbd-cycle-thinking", onCycleThinking);
 		return () => window.removeEventListener("lh:kbd-cycle-thinking", onCycleThinking);
-	}, [levels, effectiveLevel, effectiveProvider, effectiveId, apply, interactions]);
+	}, [levels, effectiveLevel, applyThinking, interactions]);
 
-	// Selecting a model (click and Enter share one path): keep the
-	// thinking level only when the new model supports it — otherwise
-	// drop it (a carry-over would 400 at the server's catalog gate).
-	const pickModel = (m: ModelCatalogEntry) => {
-		// Auto-populate (chunk 2, owner: "populate everywhere"): a fresh pick
-		// ALWAYS writes a level — the STORED one rides as-is (the write clamps
-		// server-side when the new model doesn't support it; the signal
-		// re-reads and the clamped truth displays), and a record with no
-		// stored level populates the ordering's level. The unset state can
-		// never re-enter through this door. (The DERIVED display level never
-		// rides — it belongs to the OLD model; the fresh pick's level comes
-		// from the fresh model's own ladder.)
-		const nextLevel = populateLevel(storedLevel, m.supportedLevels);
-		apply(m.provider, m.id, nextLevel);
-	};
+	const pickModel = (m: ModelCatalogEntry) => apply(m.provider, m.id);
 
 	// Stale-while-revalidate on manual open too (⌘K covers the keyboard
 	// path above): the cached list shows instantly, the fresh federation
@@ -333,7 +340,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						openMenu("thinking");
 					}}
 					aria-expanded={open === "thinking"}
-				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
+				>{!effectiveId ? "—" : preference === "auto" ? "Tự động" : effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
 			</Hint>
 
 			{/* The shared dropdown body (extracted 2026-09-20): the agent
@@ -370,10 +377,18 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					preferredSide="up"
 					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 				>
+					<button type="button" aria-pressed={preference === "auto"} className="rounded-md px-2 py-1.5 text-left hover:bg-accent" onClick={() => applyThinking("auto")}>
+						Tự động theo chế độ học
+					</button>
+					{chatId && storedLevel !== undefined && (
+						<button type="button" className="rounded-md px-2 py-1.5 text-left hover:bg-accent" onClick={() => applyThinking(undefined)}>
+							Theo định tuyến
+						</button>
+					)}
 					<ThinkingMenuList
 						levels={catalog ? levels : []}
 						effectiveLevel={effectiveLevel}
-						onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
+						onPick={(level) => applyThinking(level as ThinkingLevel)}
 						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
 						footer="Levels this model actually supports"
 					/>

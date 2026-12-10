@@ -42,6 +42,7 @@ import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
+import { AGENT_ROUTING_ROLES, parseAgentModelRef, type AgentRoutingSettings } from "../core/settings.ts";
 import type {
 	CatalogDefaults,
 	CatalogProvider,
@@ -241,7 +242,9 @@ export function modelCatalog(): ModelCatalogResponse {
 export function modelCatalogHttp(): ModelCatalogHttpResponse {
 	const catalog = modelCatalog();
 	const catalogError = chatGPTStatus().catalogError;
+	const agentRouting = settingsStore.readSettings()?.agentRouting;
 	return {
+		...(agentRouting ? { agentRouting } : {}),
 		...catalog,
 		providers: catalog.providers.map((provider) => provider.id === "chatgpt" && catalogError
 			? { ...provider, catalogError }
@@ -277,6 +280,18 @@ export function validateChatSettings(settings: ChatSettings): SettingsValidation
 	// below, applied by the routes) and stores the clamped result; a bare
 	// level with no model anywhere rides unchecked and clamps against
 	// whatever the chain later holds at engine build.
+	return { ok: true };
+}
+
+export function validateAgentRouting(settings: AgentRoutingSettings, previous?: AgentRoutingSettings): SettingsValidation {
+	for (const role of AGENT_ROUTING_ROLES) {
+		const ref = settings[role]?.model;
+		if (!ref || ref === previous?.[role]?.model) continue;
+		const selected = parseAgentModelRef(ref);
+		const model = selected && connectionModel(selected.provider, selected.id);
+		if (!model) return { ok: false, error: "Không tìm thấy mô hình đã chọn trong danh mục." };
+		if (role === "vision" && !model.input.includes("image")) return { ok: false, error: "Vai trò đọc ảnh cần mô hình hỗ trợ ảnh." };
+	}
 	return { ok: true };
 }
 
@@ -354,10 +369,11 @@ export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
  *  slot (the conversation chain's fallback — what a settings-less chat
  *  would run). No model anywhere → rides unchecked (runtime clamps at
  *  engine build; the turn gate refuses the model-less chat anyway). */
-export function clampChatLevel(settings: ChatSettings, strong: EffectiveSlot | null): ChatSettings {
-	if (settings.thinkingLevel === undefined) return settings;
-	const provider = settings.model?.provider ?? strong?.provider;
-	const id = settings.model?.id ?? strong?.id;
+export function clampChatLevel(settings: ChatSettings, strong: EffectiveSlot | null, routedModel?: ChatSettings["model"]): ChatSettings {
+	if (settings.thinkingLevel === undefined || settings.thinkingLevel === "auto") return settings;
+	const model = routedModel ?? settings.model ?? strong;
+	const provider = model?.provider;
+	const id = model?.id;
 	if (!provider || !id) return settings;
 	return { ...settings, thinkingLevel: clampLevelFor(provider, id, settings.thinkingLevel) };
 }

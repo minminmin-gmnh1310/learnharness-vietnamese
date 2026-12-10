@@ -34,6 +34,7 @@ import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
 import { isGraphExtractionLanguage, isNotesExtractionConcurrency, isOpenRouterMaxOutputTokens, isStudyMode, normalizeBaseUrl, OPENROUTER_MAX_OUTPUT_TOKENS, sanitizeDictationSettings } from "../core/settings.ts";
+import { AGENT_ROUTING_ROLES, isRoutingReasoningEffort, parseAgentModelRef, type AgentRoutingSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -75,7 +76,7 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 		if (typeof raw.thinkingLevel !== "string") {
 			return { ok: false, error: "thinkingLevel must be a string" };
 		}
-		settings.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
+		settings.thinkingLevel = raw.thinkingLevel as ChatSettings["thinkingLevel"];
 	}
 	// Wave 7 killed the graph-context injection (owner: zero configuration
 	// beyond chat models — the prober reads its map through tools now); its
@@ -93,6 +94,22 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 function asRecord(body: unknown): Record<string, unknown> | null {
 	if (!body || typeof body !== "object" || Array.isArray(body)) return null;
 	return body as Record<string, unknown>;
+}
+
+export function parseAgentRoutingBody(body: unknown): SettingsBodyResult<AgentRoutingSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Cấu hình định tuyến phải là một đối tượng." };
+	const settings: AgentRoutingSettings = {};
+	for (const role of AGENT_ROUTING_ROLES) {
+		if (raw[role] === undefined) continue;
+		const row = asRecord(raw[role]);
+		if (!row) return { ok: false, error: "Cấu hình vai trò không hợp lệ." };
+		const { model, reasoningEffort } = row;
+		if (model !== undefined && model !== "" && !parseAgentModelRef(model)) return { ok: false, error: "Hãy chọn một mô hình từ danh mục." };
+		if (reasoningEffort !== undefined && !isRoutingReasoningEffort(reasoningEffort)) return { ok: false, error: "Mức suy luận không hợp lệ." };
+		settings[role] = { ...(model ? { model: model as string } : {}), ...(isRoutingReasoningEffort(reasoningEffort) ? { reasoningEffort } : {}) };
+	}
+	return { ok: true, settings };
 }
 
 /** General settings include the study mode for new sessions. */
@@ -564,6 +581,7 @@ export const SETTINGS_SECTIONS = {
 	general: parseGeneralSettingsBody,
 	chat: parseSettingsBody,
 	agent: parseAgentSettingsBody,
+	agentRouting: parseAgentRoutingBody,
 	appearance: parseAppearanceSettingsBody,
 	graph: parseGraphSettingsBody,
 	compaction: parseCompactionSettingsBody,

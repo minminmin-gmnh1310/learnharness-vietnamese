@@ -1,4 +1,4 @@
-import { chainsForSelection, formatChainLine, isStudyMode, resolveStudyMode } from "@/src/core";
+import { chainsForSelection, formatChainLine, isStudyMode, parseAgentModelRef, resolveStudyMode } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, resolveMistakeDrill, resolveSubjectAssignment, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
@@ -41,22 +41,16 @@ export async function POST(req: Request) {
 	if (body.interleave !== undefined && (typeof body.interleave !== "boolean" || kind !== "practice")) {
 		return Response.json({ error: "interleave must be a boolean for a practice session" }, { status: 400 });
 	}
-	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
-	// thinking level from birth — stamped verbatim from the STRONG slot,
-	// the new-session default. From here the strong slot never reaches
-	// this session again: in-session picks write the session's own record
-	// (PUT /api/chats/:id/settings). No strong slot configured (fresh BYOK
-	// boot) → no model stamp; the turn gate's 503 models_not_configured envelope
-	// refuses honestly until the setup flow fills the slot.
+	// Stamp the Teacher model at birth. The session follows routing and its
+	// current study mode for reasoning until the learner picks a manual level.
 	const record = readSettingsRecord();
 	const strong = record?.models?.strong;
+	const teacher = record?.agentRouting?.teacher;
+	const model = parseAgentModelRef(teacher?.model) ?? strong?.model;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, {
 		studyMode: body.studyMode ?? (drill.ids && subject ? "fast" : subject?.defaultStudyMode) ?? resolveStudyMode(record?.general),
 		...(typeof body.interleave === "boolean" ? { interleave: body.interleave } : {}),
-		...(strong?.model ? {
-			model: { provider: strong.model.provider, id: strong.model.id },
-			thinkingLevel: strong.thinkingLevel,
-		} : {}),
+		...(model ? { model } : {}),
 	}, subject?.id ?? null, drill.ids);
 	// The session's map context (owner, 2026-10-04): the picked
 	// propositions ride the CREATION — message[0] is a graph-context

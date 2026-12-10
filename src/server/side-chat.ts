@@ -12,7 +12,8 @@ import {
 } from "../core/side-chat.ts";
 import { collectCitations } from "../core/citations.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
-import { resolveSideQuestionSpec, resolveStudyMode } from "../core/settings-resolution.ts";
+import { resolveStudyMode } from "../core/settings-resolution.ts";
+import { resolveAgentRoute } from "../core/agent-routing.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../core/settings.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
@@ -266,15 +267,22 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 }
 
 async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {
-	const spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings());
-	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
+	const settings = stores.settingsStore.readSettings();
+	const studyMode = resolveStudyMode(record.settings);
+	const route = resolveAgentRoute({
+		role: "teacher", settings, studyMode, sessionModelOverride: record.settings?.model, sessionReasoningOverride: record.settings?.thinkingLevel,
+	});
+	const override = settings?.agent?.models?.sideQuestion;
+	const model = override?.model ?? route?.model;
+	if (!model) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
+	const spec = { ...model, thinkingLevel: override?.thinkingLevel ?? route?.thinkingLevel };
 	if (isSubscriptionProvider(spec.provider)) await refreshConnectionCatalog(spec.provider);
 	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, ["strong"]), { status: 503 });
 	try {
 		let denied = false;
 		const engine = piEngineForSpec(spec, false, { captured() {}, beforeDispatch() {}, noDispatch() { denied = true; } },
 			() => stores.settingsStore.readSettings()?.models?.strong?.cacheRetention,
-			{ studyMode: resolveStudyMode(record.settings), readMaxOutputTokens: readOpenRouterMaxOutputTokens });
+			{ studyMode, readMaxOutputTokens: readOpenRouterMaxOutputTokens });
 		return { ...engine, sideUsageAdmitted: () => !denied };
 	} catch { return Response.json({ error: "The selected model is unavailable." }, { status: 503 }); }
 }

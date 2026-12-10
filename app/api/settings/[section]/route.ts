@@ -30,7 +30,7 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
+import { isBuiltinThemeId, type AgentRoutingSettings, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -43,6 +43,7 @@ import {
 	readSettingsRecord,
 	refreshWorkerRequestAdmission,
 	themeStore,
+	validateAgentRouting,
 	validateChatSettings,
 	validateModelsSettings,
 	writeSettingsRecord,
@@ -71,6 +72,10 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// Compare against the same record that this whole-section write replaces.
 	const record = readSettingsRecord() ?? { version: 1 };
 	let agentHealed: AgentSettings | undefined;
+	if (section === "agentRouting") {
+		const verdict = validateAgentRouting(parsed.settings as AgentRoutingSettings, record.agentRouting);
+		if (!verdict.ok) return Response.json({ error: verdict.error }, { status: 400 });
+	}
 
 	// Section-specific cross-validation (against the catalog / the prompt
 	// store) — the parsers only see shapes.

@@ -1,10 +1,7 @@
 /**
- * The BIRTH STAMP (per-session models, owner ruling 2026-09-28): every
- * session owns its model + thinking level from birth — POST /api/chats
- * stamps the newborn chat verbatim from the settings record's STRONG
- * slot, the new-session default. From then on the strong slot never
- * reaches the session again (in-session picks write the session's own
- * record; resolveConversationSpec prefers chat.settings.model).
+ * POST /api/chats pins the configured Teacher model at birth. The Strong
+ * slot supplies the model for users without a Teacher pin. Reasoning
+ * follows the current study mode until explicitly set.
  *
  * This pin drives the actual route handler (framework-free
  * Request/Response) under an isolated LH_DATA_DIR — the seam must be set
@@ -41,7 +38,7 @@ function post(options: { studyMode?: unknown; kind?: "practice" } = {}): Promise
 }
 
 describe("POST /api/chats — the birth stamp", () => {
-	it("stamps the newborn verbatim from the strong slot (model + thinking level)", async () => {
+	it("stamps the legacy Strong model and leaves the study mode in charge of reasoning", async () => {
 		writeSettings({
 			version: 1,
 			models: {
@@ -59,7 +56,6 @@ describe("POST /api/chats — the birth stamp", () => {
 		assert.deepEqual(record.settings, {
 			studyMode: "balanced",
 			model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
-			thinkingLevel: "low",
 		});
 	});
 
@@ -74,7 +70,7 @@ describe("POST /api/chats — the birth stamp", () => {
 		assert.deepEqual(record.settings, { studyMode: "balanced" });
 	});
 
-	it("an unset thinking level rides as-is — the session's level resolves (strong's, then the model's ladder)", async () => {
+	it("keeps new sessions on automatic reasoning when the Strong slot has no level", async () => {
 		writeSettings({
 			version: 1,
 			models: { strong: { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } } },
@@ -85,6 +81,14 @@ describe("POST /api/chats — the birth stamp", () => {
 		assert.ok(record);
 		assert.equal(record.settings?.thinkingLevel, undefined);
 		assert.deepEqual(record.settings, { studyMode: "balanced", model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	});
+
+	it("prefers the configured Teacher model while preserving its free suffix", async () => {
+		writeSettings({ version: 1, agentRouting: { teacher: { model: "openrouter:meta/muse-ember-1.1:free" } } });
+		const { id } = (await (await post()).json()) as { id: string };
+		assert.deepEqual(chatStore.getChat(id)?.settings, {
+			studyMode: "balanced", model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" },
+		});
 	});
 
 	it("changing the strong slot afterward NEVER touches existing sessions — the stamp is a copy, not a live view", async () => {

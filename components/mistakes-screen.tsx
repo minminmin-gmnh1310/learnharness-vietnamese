@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HostDialog } from "@/components/host-dialog";
 import { SetupDialog } from "@/components/setup-dialog";
-import { selectedModelUnavailable, strongKeyless, useModelSetup } from "@/components/setup-cta";
+import { newSessionModel, selectedModelUnavailable, useModelSetup } from "@/components/setup-cta";
 import { SessionStarter } from "@/components/start-session";
 import { UNASSIGNED_SUBJECT } from "@/components/subject-controls";
 import { useSubjects } from "@/components/subject-snapshot";
@@ -105,9 +105,9 @@ export function MistakesScreen({ initialConfigured }: { initialConfigured: boole
 
 	const drill = useCallback(async (ids: readonly string[], title: string, subjectId?: string) => {
 		if (!ids.length || starting.current) return;
-		const strong = catalog?.slots.strong?.model;
+		const strong = newSessionModel(catalog, true);
 		const selected = strong ? `${strong.provider}:${strong.id}` : undefined;
-		if (!configured || zeroKeys || strongKeyless(catalog) || selectedModelUnavailable(catalog, selected)) {
+		if (!configured || zeroKeys || selectedModelUnavailable(catalog, selected)) {
 			setSetupOpen(true);
 			return;
 		}
@@ -115,7 +115,7 @@ export function MistakesScreen({ initialConfigured }: { initialConfigured: boole
 		setDrilling(true);
 		try {
 			const href = await starter.current.start({ title, kind: "practice", studyMode: "fast", mistakeIds: ids,
-				...(subjectId === undefined ? {} : { subjectId }) }, fetch, JSON.stringify(catalog?.slots.strong));
+				...(subjectId === undefined ? {} : { subjectId }) }, fetch, JSON.stringify(strong));
 			router.push(href);
 		} catch {
 			setNotice({ error: true, text: "Chưa mở được phiên luyện. Hãy thử lại." });

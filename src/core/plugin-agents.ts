@@ -1,10 +1,10 @@
 /** Public managed-agent contract. Records belong to a plugin, never data/chats. */
-import type { AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, AgentTool, AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { TSchema } from "typebox";
 import type { ChatSettings } from "./contracts/chat.ts";
 
-export type PluginModelSpec = NonNullable<ChatSettings["model"]> & { thinkingLevel?: ChatSettings["thinkingLevel"] };
+export type PluginModelSpec = NonNullable<ChatSettings["model"]> & { thinkingLevel?: ThinkingLevel };
 export type PluginCallPurpose = "user" | "background";
 export type PluginAgentTool = {
 	name: string;

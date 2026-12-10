@@ -54,6 +54,8 @@ import { JobsContext } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
+	AGENT_ROLE_LABELS,
+	parseAgentModelRef,
 	isProviderKeyRefusal,
 	firstSourceTextParts,
 	cliContextWindowOf,
@@ -446,11 +448,20 @@ const TranscriptMessage = memo(function TranscriptMessage({
 										<ReasoningContent>{part.text ?? ""}</ReasoningContent>
 									</Reasoning>
 								);
-							case "step-start":
+							case "step-start": {
+								const route = part.agentRoute;
+								const before = m.parts.slice(0, pi).findLast((entry) => entry.type === "step-start")?.agentRoute;
+								const showRoute = route && (route.showBadge || route.role !== "teacher" || before && before.role !== "teacher") &&
+									(before?.role !== route.role || before.model.provider !== route.model.provider || before.model.id !== route.model.id);
 								return <Fragment key={`step-${pi}`}>
 									{renderSideEntry(pi)}
 									{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
+									{showRoute && <span data-testid="agent-route" title={`${route.model.provider}:${route.model.id}`}
+										className="inline-block max-w-full truncate rounded-sm border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+										{AGENT_ROLE_LABELS[route.role]} · {route.model.id}
+									</span>}
 								</Fragment>;
+							}
 							case "data-plan-block":
 								// The plan in the chat (wave 4): a frozen snapshot
 								// block — rendered as carried, never re-derived.
@@ -1126,11 +1137,13 @@ export function Chat({
 		const target = textTarget();
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
 		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
-		if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return Promise.resolve(false); }
 		let captured = "", capturedRevision = 0;
 		return runSubmission(target, () => { capturedRevision = composerEditRevision.current; return { type: "text", content: { text: captured = supplied ?? textRef.current.trim(), images: [] } }; }, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
 			if (prepared.type !== "text") return false;
 			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Message text or images are required. Your input has been kept.");
+			const visual = prepared.content.images.length ? parseAgentModelRef(catalog?.agentRouting?.vision?.model) : undefined;
+			const outgoingModel = visual ? `${visual.provider}:${visual.id}` : selectedModel;
+			if (!busyRef.current && selectedModelUnavailable(catalog, outgoingModel)) { attempt.cancel(); openModelPicker(); return false; }
 			if (beforePost && !beforePost(captured)) { attempt.cancel(); return false; }
 			draftRef.current = captured;
 			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); openingAccepted?.(); attempt.accepted(); };

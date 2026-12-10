@@ -342,6 +342,22 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export const STUDY_MODES = ["fast", "balanced", "deep"] as const;
 export type StudyMode = (typeof STUDY_MODES)[number];
 export const DEFAULT_STUDY_MODE: StudyMode = "balanced";
+export const AGENT_ROUTING_ROLES = ["teacher", "verifier", "vision", "extractor", "background"] as const;
+export type AgentRoutingRole = typeof AGENT_ROUTING_ROLES[number];
+export type RoutingReasoningEffort = ThinkingLevel | "auto";
+export interface AgentRouteSettings {
+	/** Provider-qualified ID. Only the first colon separates provider and model. */
+	model?: string;
+	reasoningEffort?: RoutingReasoningEffort;
+}
+export type AgentRoutingSettings = Partial<Record<AgentRoutingRole, AgentRouteSettings>>;
+
+export function parseAgentModelRef(value: unknown): { provider: string; id: string } | undefined {
+	if (typeof value !== "string" || /\s/.test(value)) return undefined;
+	const separator = value.indexOf(":");
+	if (separator <= 0 || separator === value.length - 1) return undefined;
+	return { provider: value.slice(0, separator), id: value.slice(separator + 1) };
+}
 export const OPENROUTER_MAX_OUTPUT_TOKENS = 16_384;
 
 export function isOpenRouterMaxOutputTokens(value: unknown): value is number {
@@ -582,6 +598,7 @@ export interface UserSettings {
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
 	agent?: AgentSettings;
+	agentRouting?: AgentRoutingSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
 	/** The custom OpenAI-compatible endpoint (non-secret config only). */
@@ -697,6 +714,27 @@ const THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"xhigh",
 	"max",
 ];
+
+export const ROUTING_REASONING_EFFORTS: readonly RoutingReasoningEffort[] = ["auto", ...THINKING_LEVELS];
+
+export function isRoutingReasoningEffort(value: unknown): value is RoutingReasoningEffort {
+	return ROUTING_REASONING_EFFORTS.some((level) => level === value);
+}
+
+function sanitizeAgentRouting(raw: unknown): AgentRoutingSettings {
+	const out: AgentRoutingSettings = {};
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+	for (const role of AGENT_ROUTING_ROLES) {
+		const row = (raw as Record<string, unknown>)[role];
+		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+		const { model, reasoningEffort } = row as AgentRouteSettings;
+		out[role] = {
+			...(parseAgentModelRef(model) ? { model } : {}),
+			...(isRoutingReasoningEffort(reasoningEffort) ? { reasoningEffort } : {}),
+		};
+	}
+	return out;
+}
 
 function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -1001,6 +1039,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);
 	}
+	if (r.agentRouting !== undefined) out.agentRouting = sanitizeAgentRouting(r.agentRouting);
 	if (r.appearance !== null && typeof r.appearance === "object" && !Array.isArray(r.appearance)) {
 		out.appearance = sanitizeAppearance(r.appearance as Record<string, unknown>);
 	}

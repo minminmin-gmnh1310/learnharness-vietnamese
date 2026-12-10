@@ -41,6 +41,7 @@ import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
+import type { AgentRouteMetadata } from "./agent-routing.ts";
 
 /** One projected transcript part consumed by host renderers and phase/input
  * scanners. type selects the part vocabulary; common fields are optional
@@ -48,6 +49,7 @@ import type { PlanBlockData } from "./contracts/chat.ts";
  * fields remain unknown through the index signature and require narrowing. */
 export interface LhViewPart extends Record<string, unknown> {
 	type: string;
+	agentRoute?: AgentRouteMetadata;
 	id?: string;
 	text?: string;
 	state?: string;
@@ -326,11 +328,12 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				}
 			}
 			const group = lastAssistant();
+			const step = { type: "step-start", sourceMessageId: m.id, ...(m.agentRoute ? { agentRoute: m.agentRoute } : {}) };
 			if (group) {
 				// Same group: the step separator renders between the steps.
-				group.parts.push({ type: "step-start", sourceMessageId: m.id }, ...parts);
+				group.parts.push(step, ...parts);
 			} else {
-				out.push({ id: m.id, role: "assistant", parts: [{ type: "step-start", sourceMessageId: m.id }, ...parts] });
+				out.push({ id: m.id, role: "assistant", parts: [step, ...parts] });
 			}
 			continue;
 		}
