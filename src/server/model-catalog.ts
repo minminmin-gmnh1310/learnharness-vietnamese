@@ -22,6 +22,7 @@ import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
 import { customProviderAvailable } from "./custom-provider.ts";
+import { currentOpenRouterCatalog } from "./openrouter-catalog.ts";
 import { chatGPTConnected, chatGPTModel, chatGPTModels, chatGPTStatus, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
@@ -241,6 +242,7 @@ export function modelCatalog(): ModelCatalogResponse {
 /** App-only projection. Plugin inference keeps the last-known catalog's public shape. */
 export function modelCatalogHttp(): ModelCatalogHttpResponse {
 	const catalog = modelCatalog();
+	const verified = new Map(currentOpenRouterCatalog().models.map((model) => [model.id, model]));
 	const catalogError = chatGPTStatus().catalogError;
 	const settings = settingsStore.readSettings();
 	const agentRouting = settings?.agentRouting;
@@ -250,6 +252,12 @@ export function modelCatalogHttp(): ModelCatalogHttpResponse {
 		...(agentRouting ? { agentRouting } : {}),
 		...(routingModels?.length ? { routingModels } : {}),
 		...catalog,
+		models: catalog.models.map((model) => {
+			const entry = model.provider === "openrouter" ? verified.get(model.id) : undefined;
+			if (!entry) return model;
+			const { supportsTools, supportsReasoning, supportsVision } = entry;
+			return { ...model, openrouterFree: { supportsTools, supportsReasoning, supportsVision } };
+		}),
 		providers: catalog.providers.map((provider) => provider.id === "chatgpt" && catalogError
 			? { ...provider, catalogError }
 			: provider),

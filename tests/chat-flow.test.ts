@@ -39,6 +39,7 @@ import { jobStore } from "../src/store/jobs.ts";
 import { buildAnswer, dismissedAnswer, normalizeOptions, resolveCorrect, type QuestionData } from "../src/core/question-core.ts";
 import { danglingQuestionOf, endsInDismissal, needsContinuation, newAnswerResult, newUserMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
+import { gradeQuizBatch, QUIZ_BATCH_TOOL } from "../src/core/quiz-batch.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 
@@ -276,6 +277,44 @@ after(() => {
 });
 
 describe("teacher chat flow (scripted model)", () => {
+	it("pauses at a batch card and persists one server-graded result on submit", async () => {
+		const chat = createConfiguredChat("Interactive quiz fixture");
+		createdChats.push(chat.id);
+		const batch = {
+			questions: [
+				{ question: "2 + 1?", options: ["3", "4", "5", "6"], correctIndex: 0, explanation: "Add one." },
+				{ question: "3 + 1?", options: ["3", "4", "5", "6"], correctIndex: 1, explanation: "Add one." },
+				{ question: "4 + 1?", options: ["3", "4", "5", "6"], correctIndex: 2, explanation: "Add one." },
+			],
+		};
+		const { engine, calls } = scriptedTeacher((seen) => [
+			() => {
+				seen.push(["posed"]);
+				return fauxAssistantMessage([fauxToolCall(QUIZ_BATCH_TOOL, batch, { id: "quiz-batch" })], { stopReason: "toolUse" });
+			},
+			(context) => {
+				seen.push(context.messages.flatMap((message) => message.role === "toolResult"
+					? message.content.flatMap((part) => part.type === "text" ? [part.text] : []) : []));
+				return fauxAssistantMessage([fauxText("Let's review the second question.")]);
+			},
+		]);
+		await drainTurn(post(chat.id, { type: "text", text: "Give me three addition questions." }), agentFactory(engine));
+		let record = chatStore.getChat(chat.id)!;
+		const pending = danglingQuestionOf(record.messages);
+		assert.equal(pending?.tool, QUIZ_BATCH_TOOL);
+		assert.equal(calls.length, 1);
+		assert.ok(!record.messages.some((message) => message.role === "toolResult" && message.toolName === QUIZ_BATCH_TOOL));
+		const selections = [0, 0, 2];
+		await drainTurn(post(chat.id, { type: "answer", toolCallId: pending.toolCallId, answer: { batch: { selections } } }), agentFactory(engine));
+		record = chatStore.getChat(chat.id)!;
+		const results = record.messages.filter((message) => message.role === "toolResult" && message.toolName === QUIZ_BATCH_TOOL);
+		assert.equal(results.length, 1);
+		const result = results[0];
+		assert.equal(result?.role, "toolResult");
+		assert.deepEqual((result.details as { batch?: unknown }).batch, gradeQuizBatch(batch, selections));
+		assert.match(calls[1]?.join("\n") ?? "", /"score":2,"total":3/);
+	});
+
 	it("refreshes subject instructions for the next turn without changing the lesson phase", async () => {
 		const chat = createConfiguredChat("Subject context");
 		createdChats.push(chat.id);

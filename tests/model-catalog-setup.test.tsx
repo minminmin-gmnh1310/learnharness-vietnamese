@@ -82,6 +82,34 @@ test("cold setup is loading, not keyless; failure/Retry does not invent a key st
 	await answer(1, empty); assert.ok(element("setup-stage-keys"));
 });
 
+test("the main picker filters OpenRouter by verified pricing, ranks capability, and preserves the current paid pin", async () => {
+	installFetch();
+	const body = catalog();
+	const free = { ...a, id: "vendor/verified", provider: "openrouter", openrouterFree: { supportsTools: true, supportsReasoning: true, supportsVision: false } };
+	const freeBasic = { ...free, id: "vendor/basic:free", openrouterFree: { ...free.openrouterFree, supportsTools: false } };
+	const paid = { ...a, id: "vendor/paid", provider: "openrouter" };
+	const falseFree = { ...paid, id: "vendor/unverified:free" };
+	body.models = [freeBasic, paid, falseFree, free, { ...free, id: "openrouter/free" },
+		{ ...a, id: "sonnet", provider: "claude-code" }, { ...a, id: "deepseek-chat", provider: "deepseek" }];
+	const settings = { models: { strong: { model: paid } } };
+	const requestsOnly = globalThis.fetch;
+	globalThis.fetch = (input, init) => input === "/api/settings" ? Promise.resolve(Response.json({ settings })) : requestsOnly(input, init);
+	await warm(body);
+	await render(<><Reader /><StatsBar turns={[]} /></>);
+	await act(async () => openModelPicker());
+	assert.ok(element("model-menu"));
+	const modelOptions = () => [...element("model-list").querySelectorAll("button")].map((button) => button.getAttribute("data-testid"));
+	assert.ok(modelOptions().includes("model-option-sonnet"));
+	assert.ok(modelOptions().includes("model-option-deepseek-chat"));
+	assert.ok(modelOptions().indexOf("model-option-vendor_verified") < modelOptions().indexOf("model-option-vendor_basic_free"));
+	for (const hidden of ["vendor_paid", "vendor_unverified_free", "openrouter_free"]) assert.ok(!modelOptions().includes(`model-option-${hidden}`));
+	assert.match(element("model-menu").textContent ?? "", /ngoài danh sách miễn phí đã xác minh.*vendor\/paid/);
+	await act(async () => notifySettingsSaved("agentRouting"));
+	await answer(requests.length - 1, { ...body, agentRouting: { openrouterFreeOnly: false } });
+	assert.ok(modelOptions().includes("model-option-vendor_paid"));
+	assert.ok(modelOptions().includes("model-option-vendor_unverified_free"));
+});
+
 test("a connected ChatGPT account can report a discovery error and recover on Retry", async () => {
 	installFetch(); await render(setup());
 	const failed = catalog(false);

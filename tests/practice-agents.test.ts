@@ -196,11 +196,11 @@ describe("target validation — names normalize to ids, unknowns reject", () => 
 // ── the registry + the agent ────────────────────────────────────────────────
 
 describe("the practice agent", () => {
-	it("bare registry: the session pair + the learner-filesystem set — no question, plan, or lesson tools", () => {
+	it("bare registry: practice problems, MCQ batches and the learner-filesystem set", () => {
 		const tools = practiceTools(ctxOf([]));
 		assert.deepEqual(
 			Object.keys(tools).sort(),
-			["conclude", "find", "grep", "ls", "problem", "read"],
+			["conclude", "find", "grep", "ls", "problem", "quiz_batch", "read"],
 		);
 	});
 
@@ -213,13 +213,13 @@ describe("the practice agent", () => {
 		// not apply the teacher/prober user tool-toggle filter.
 		assert.deepEqual(
 			Object.keys(tools).sort(),
-			["conclude", "find", "grep", "list_propositions", "list_sessions", "ls", "pdf", "problem", "read", "research"],
+			["conclude", "find", "grep", "list_propositions", "list_sessions", "ls", "pdf", "problem", "quiz_batch", "read", "research"],
 		);
 		const withSearch = practiceTools({ ...ctxOf([]), jobs: { ...jobs, searchAvailable: () => true }, graph });
 		assert.ok(withSearch.research, "a live engine also keeps research");
 	});
 
-	it("constructs with exactly the two practice tools", () => {
+	it("constructs with the practice registry", () => {
 		// baseAgentOptions needs an engine (the BYOK thrower is the only
 		// fallback) — inject a never-streamed faux engine for the smoke.
 		const agent = createPracticeAgent(ctxOf([]), {

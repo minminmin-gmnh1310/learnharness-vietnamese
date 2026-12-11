@@ -7,6 +7,7 @@ import {
 	ROUTING_REASONING_LABELS, isMappedModelId, isRoutingReasoningEffort, resolveAgentRoute, sameAgentModel,
 	type AgentModelRef, type AgentRecommendationStrategy, type AgentRouteSettings, type AgentRoutingRole, type AgentRoutingSettings, type RoutingReasoningEffort, type UserSettings,
 	OPENROUTER_CATALOG_TTL, recommendAgentRoutes, type OpenRouterFreeCatalog, type OpenRouterFreeModel,
+	OPENROUTER_HIDDEN_SELECTION, openRouterCapabilityHints, openRouterModelRank, openRouterModelSelectable, type OpenRouterCapabilities,
 } from "@/src/core";
 
 const descriptions: Record<AgentRoutingRole, string> = {
@@ -21,12 +22,13 @@ const fieldClass = "min-w-0 rounded-md border border-border bg-background px-2 p
 const buttonClass = "rounded-md border border-border px-2 py-1 text-xs disabled:opacity-50";
 const freeCatalogUrl = "/api/openrouter/free-models";
 
-function ModelPairPicker({ label, models, providerIds, manualProviders, selected, disabled, select }: {
+function ModelPairPicker({ label, models, providerIds, manualProviders, selected, selectionHint, disabled, select }: {
 	label: string;
-	models: AgentModelRef[];
+	models: (AgentModelRef & { openrouterFree?: OpenRouterCapabilities })[];
 	providerIds?: readonly string[];
 	manualProviders?: ReadonlySet<string>;
 	selected?: AgentModelRef;
+	selectionHint?: string;
 	disabled: boolean;
 	select: (value?: AgentModelRef) => void;
 }) {
@@ -36,7 +38,8 @@ function ModelPairPicker({ label, models, providerIds, manualProviders, selected
 	const provider = draft ?? selected?.provider ?? "";
 	const modelId = provider === selected?.provider ? selected.id : "";
 	const providers = [...new Set([...(providerIds ?? []), ...models.map((model) => model.provider), ...(selected ? [selected.provider] : [])])];
-	const ids = models.filter((model) => model.provider === provider).map(({ id }) => id);
+	const candidates = models.filter((model) => model.provider === provider);
+	const ids = candidates.map(({ id }) => id);
 	const saveManual = () => {
 		if (!disabled && isMappedModelId(manualId) && !ids.includes(manualId)) select({ provider, id: manualId });
 	};
@@ -58,8 +61,10 @@ function ModelPairPicker({ label, models, providerIds, manualProviders, selected
 				if (ids.includes(id)) select({ provider, id });
 			}}>
 			<option value="" disabled>Chọn mô hình</option>
-			{modelId && !ids.includes(modelId) && <option value={modelId}>{modelId}</option>}
-			{ids.map((id) => <option key={id} value={id}>{id}</option>)}
+			{modelId && !ids.includes(modelId) && <option value={modelId} disabled>{modelId}{selectionHint && ` · ${selectionHint}`}</option>}
+			{candidates.map(({ id, openrouterFree }) => <option key={id} value={id}>
+				{id}{openRouterCapabilityHints(openrouterFree) && ` · ${openRouterCapabilityHints(openrouterFree)}`}
+			</option>)}
 		</select>
 		{manualProviders?.has(provider) && (manual
 			? <div className="flex min-w-0 gap-2 sm:col-span-2">
@@ -85,12 +90,13 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 	settings: UserSettings;
 	save: (next: AgentRoutingSettings) => Promise<boolean>;
 }) {
-	const { catalog } = useModelCatalog();
+	const { catalog, refresh: refreshModels } = useModelCatalog();
 	const [saving, setSaving] = useState(false);
 	const [refreshing, setRefreshing] = useState(false);
 	const [freeCatalog, setFreeCatalog] = useState<OpenRouterFreeCatalog>();
 	const [catalogNotice, setCatalogNotice] = useState("");
 	const routing = settings.agentRouting;
+	const freeOnly = routing?.openrouterFreeOnly !== false;
 	const strategy = routing?.strategy ?? "free_first";
 	const freeModels = new Map(freeCatalog?.models.map((model) => [model.id, model]));
 	const details = (ref?: AgentModelRef) => ref?.provider === "openrouter" ? freeModels.get(ref.id) : undefined;
@@ -100,8 +106,9 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 	if (catalog?.providers.some(({ id, keyPresent }) => id === CUSTOM_PROVIDER.id && keyPresent)) manualProviders.add(CUSTOM_PROVIDER.id);
 	providerIds.push(...manualProviders);
 	if (freeModels.size) providerIds.push("openrouter");
-	const routeModels = [...(catalog?.models ?? []), ...(catalog?.routingModels ?? [])].map(({ provider, id, input, supportedLevels, reasoning }) => ({
+	const routeModels = [...(catalog?.models ?? []), ...(catalog?.routingModels ?? [])].map(({ provider, id, input, supportedLevels, reasoning, openrouterFree }) => ({
 		provider, id, vision: input.includes("image"), reasoning,
+		openrouterFree: freeCatalog && provider === "openrouter" ? freeModels.get(id) : openrouterFree,
 		levels: (supportedLevels ?? []) as RoutingReasoningEffort[],
 	}));
 	for (const model of freeModels.values()) {
@@ -115,10 +122,15 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 		const entry = {
 			provider: "openrouter", id: model.id, vision: model.supportsVision,
 			reasoning: model.supportsReasoning || Boolean(existing?.reasoning), levels: [...levels],
+			openrouterFree: model,
 		};
 		if (existing) Object.assign(existing, entry);
 		else routeModels.push(entry);
 	}
+	const selectable = routeModels.filter((model) => openRouterModelSelectable(model, freeOnly))
+		.sort((a, b) => openRouterModelRank(b) - openRouterModelRank(a));
+	const hidden = (ref?: AgentModelRef) => !!ref && ref.provider === "openrouter" && freeOnly &&
+		!selectable.some((model) => sameAgentModel(model, ref));
 	const fresh = freeCatalog?.fetchedAt != null && Date.now() - freeCatalog.fetchedAt < OPENROUTER_CATALOG_TTL;
 
 	useEffect(() => {
@@ -140,6 +152,7 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 		try {
 			const snapshot = await fetch(`${freeCatalogUrl}/refresh`, { method: "POST" }).then((response) => response.json()) as OpenRouterFreeCatalog;
 			setFreeCatalog(snapshot);
+			refreshModels();
 			setCatalogNotice(snapshot.refreshFailed ? "Không thể đồng bộ OpenRouter. Danh sách đã lưu vẫn có thể dùng." : "");
 		} catch { setCatalogNotice("Không thể đồng bộ OpenRouter."); }
 		finally { setRefreshing(false); }
@@ -168,8 +181,9 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 			{catalogNotice && <p role="status" className="text-xs text-muted-foreground">{catalogNotice}</p>}
 			<div className="grid gap-1">
 				<span className="text-xs font-medium">Baseline (tùy chọn)</span>
-				<ModelPairPicker key={JSON.stringify(routing?.baseline)} label="Baseline" models={routeModels} selected={routing?.baseline}
+				<ModelPairPicker key={JSON.stringify(routing?.baseline)} label="Baseline" models={selectable} selected={routing?.baseline}
 					providerIds={providerIds} manualProviders={manualProviders} disabled={saving}
+					selectionHint={hidden(routing?.baseline) ? OPENROUTER_HIDDEN_SELECTION : undefined}
 					select={(baseline) => void saveRouting({ ...routing, baseline })} />
 			</div>
 			<div className="flex flex-wrap items-center gap-2">
@@ -194,6 +208,11 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 					}}>Tự gợi ý theo vai trò</button>
 			</div>
 			<label className="flex items-center gap-2 text-xs">
+				<input type="checkbox" checked={freeOnly} disabled={saving}
+					onChange={(event) => void saveRouting({ ...routing, openrouterFreeOnly: event.currentTarget.checked })} />
+				Chỉ hiện model miễn phí trên OpenRouter
+			</label>
+			<label className="flex items-center gap-2 text-xs">
 				<input type="checkbox" checked={routing?.allowPaidBaselineFallback === true} disabled={saving}
 					onChange={(event) => void saveRouting({ ...routing, allowPaidBaselineFallback: event.currentTarget.checked })} />
 				Cho phép dự phòng sang Baseline trả phí khi hết model miễn phí
@@ -202,7 +221,7 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 		{AGENT_ROUTING_ROLES.map((role) => {
 			const label = AGENT_ROLE_LABELS[role];
 			const row = routing?.[role];
-			const candidates = routeModels.filter((model) => role !== "vision" || model.vision);
+			const candidates = selectable.filter((model) => role !== "vision" || model.vision);
 			const backups = row?.fallbacks ?? [];
 			const addable = candidates.filter((ref) => !sameAgentModel(ref, row?.model) && !backups.some((other) => sameAgentModel(ref, other)));
 			const inheritedSettings = { ...settings, agentRouting: { ...routing, [role]: { ...row, reasoningEffort: undefined } } };
@@ -220,7 +239,10 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 				<div>
 					<div className="text-sm font-medium">{label}</div>
 					<p className="text-xs text-muted-foreground">{descriptions[role]}</p>
-					{!row?.model && inheritedRoute && <p className="break-all text-xs text-muted-foreground">Kế thừa · {inheritedRoute.model.provider} / {inheritedRoute.model.id}</p>}
+					{!row?.model && inheritedRoute && <p className="break-all text-xs text-muted-foreground">
+						Kế thừa · {inheritedRoute.model.provider} / {inheritedRoute.model.id}
+						{hidden(inheritedRoute.model) && ` · ${OPENROUTER_HIDDEN_SELECTION}`}
+					</p>}
 					<Capabilities model={details(row?.model)} />
 					{fresh && row?.model?.provider === "openrouter" && row.model.id.endsWith(":free") && !details(row.model) &&
 						<span className="block text-xs text-amber-700 dark:text-amber-400">
@@ -231,6 +253,7 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 				<div className="grid items-start gap-2 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
 					<ModelPairPicker key={JSON.stringify(row?.model)} label={label} models={candidates} selected={row?.model}
 						providerIds={providerIds} manualProviders={manualProviders} disabled={saving}
+						selectionHint={hidden(row?.model) ? OPENROUTER_HIDDEN_SELECTION : undefined}
 						select={(model) => void change(role, { model })} />
 					<select className={fieldClass} aria-label={`Mức suy luận · ${label}`} disabled={saving || !levels.length}
 						title={row?.reasoningEffort && levels.includes(row.reasoningEffort) ? ROUTING_REASONING_LABELS[row.reasoningEffort] : inheritedLabel}
@@ -246,7 +269,7 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 				<div className="grid gap-1.5">
 					<span className="text-xs font-medium">Dự phòng</span>
 					{backups.map((ref, index) => <div key={JSON.stringify(ref)} className="flex flex-wrap items-center gap-1.5 text-xs">
-						<span className="break-all">{ref.provider} / {ref.id}</span><Capabilities model={details(ref)} />
+						<span className="break-all">{ref.provider} / {ref.id}{hidden(ref) && ` · ${OPENROUTER_HIDDEN_SELECTION}`}</span><Capabilities model={details(ref)} />
 						{backups.length > 1 && <button type="button" className={buttonClass} disabled={saving}
 							aria-label={`Đổi thứ tự dự phòng ${ref.provider} / ${ref.id}`}
 							onClick={() => void change(role, { fallbacks: [...backups].reverse() })}>{index === 0 ? "↓" : "↑"}</button>}

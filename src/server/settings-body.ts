@@ -100,7 +100,7 @@ export function parseAgentRoutingBody(body: unknown): SettingsBodyResult<AgentRo
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Cấu hình định tuyến phải là một đối tượng." };
 	const settings: AgentRoutingSettings = {};
-	const { baseline, strategy, allowPaidBaselineFallback } = raw;
+	const { baseline, strategy, allowPaidBaselineFallback, openrouterFreeOnly } = raw;
 	if (baseline !== undefined) {
 		if (!isAgentModelRef(baseline)) return { ok: false, error: "Hãy chọn nhà cung cấp và mô hình Baseline." };
 		settings.baseline = { provider: baseline.provider, id: baseline.id };
@@ -112,6 +112,10 @@ export function parseAgentRoutingBody(body: unknown): SettingsBodyResult<AgentRo
 	if (allowPaidBaselineFallback !== undefined) {
 		if (typeof allowPaidBaselineFallback !== "boolean") return { ok: false, error: "Tùy chọn dự phòng Baseline không hợp lệ." };
 		settings.allowPaidBaselineFallback = allowPaidBaselineFallback;
+	}
+	if (openrouterFreeOnly !== undefined) {
+		if (typeof openrouterFreeOnly !== "boolean") return { ok: false, error: "Tùy chọn lọc mô hình OpenRouter không hợp lệ." };
+		settings.openrouterFreeOnly = openrouterFreeOnly;
 	}
 	for (const role of AGENT_ROUTING_ROLES) {
 		if (raw[role] === undefined) continue;

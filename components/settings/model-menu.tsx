@@ -21,7 +21,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ModelCatalogEntry } from "@/src/core";
-import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
+import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, OPENROUTER_HIDDEN_SELECTION,
+	openRouterCapabilityHints, openRouterModelRank, openRouterModelSelectable, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
 import { SearchMenuList } from "./search-menu-list";
 
@@ -41,6 +42,7 @@ export function ModelMenuList({
 	onPick,
 	footer,
 	vision,
+	openrouterFreeOnly = true,
 }: {
 	/** The full catalog — undefined while it loads. */
 	models: ModelCatalogEntry[] | undefined;
@@ -59,20 +61,22 @@ export function ModelMenuList({
 	 *  custom-endpoint model, whose capability the endpoint may not report.
 	 *  Image-capable ones float to the top. */
 	vision?: boolean;
+	openrouterFreeOnly?: boolean;
 }) {
 	// Vision slot: built-ins must report image input; custom-endpoint models
 	// stay selectable (the endpoint may not report a modality). Image-capable
 	// ones float to the top of the list.
-	const visionItems = vision
-		? models?.filter((m) => m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id)
-		: models;
+	const selectable = models?.filter((m) => openRouterModelSelectable(m, openrouterFreeOnly)
+		&& (!vision || m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id));
+	const hiddenSelection = models && openrouterFreeOnly && effectiveProvider === "openrouter" && effectiveId &&
+		!models.some((m) => m.provider === effectiveProvider && m.id === effectiveId && openRouterModelSelectable(m));
 	return (
 		<>
 			<SearchMenuList
-				items={visionItems}
+				items={selectable}
 				itemKey={(m) => `${m.provider}/${m.id}`}
 				searchTerms={(m) => [m.provider, m.id, m.name]}
-				compare={(a, b) => a.id.localeCompare(b.id)}
+				compare={(a, b) => openRouterModelRank(b) - openRouterModelRank(a) || a.id.localeCompare(b.id)}
 				prioritize={vision ? (m) => m.input.includes("image") : undefined}
 				isSelected={(m) => m.id === effectiveId && m.provider === (effectiveProvider ?? m.provider)}
 				onPick={onPick}
@@ -93,8 +97,12 @@ export function ModelMenuList({
 						<span className="truncate">{subscriptionLabel(`${m.provider}:${m.id}`) ? `${subscriptionLabel(`${m.provider}:${m.id}`)} (subscription)` : m.provider} · {m.id}</span>
 						<span className="shrink-0 tabular-nums">{m.contextWindow === null ? "—" : formatTokens(m.contextWindow)}</span>
 					</span>
+					{openRouterCapabilityHints(m.openrouterFree) && <span className="text-muted-foreground">{openRouterCapabilityHints(m.openrouterFree)}</span>}
 				</>}
 			/>
+			{hiddenSelection && <p className="mt-1 break-all px-2 text-xs text-muted-foreground">
+				{OPENROUTER_HIDDEN_SELECTION} · {effectiveProvider} / {effectiveId}
+			</p>}
 			{footer && (
 				<div className="mt-1 border-t px-2 pt-1.5 text-xs text-muted-foreground">{footer}</div>
 			)}

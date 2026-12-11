@@ -19,6 +19,24 @@ export interface OpenRouterFreeCatalog {
 	refreshFailed?: boolean;
 }
 
+export type OpenRouterCapabilities = Pick<OpenRouterFreeModel, "supportsTools" | "supportsReasoning" | "supportsVision">;
+type SelectableModel = AgentModelRef & { openrouterFree?: OpenRouterCapabilities };
+
+export function openRouterModelSelectable(model: SelectableModel, freeOnly = true): boolean {
+	return !freeOnly || model.provider !== "openrouter" || (model.id !== "openrouter/free" && !!model.openrouterFree);
+}
+
+export function openRouterModelRank({ openrouterFree }: SelectableModel): number {
+	return Number(!!openrouterFree?.supportsTools && !!openrouterFree.supportsReasoning);
+}
+
+export function openRouterCapabilityHints(capabilities?: OpenRouterCapabilities): string {
+	if (!capabilities) return "";
+	return [capabilities.supportsTools && "Tools", capabilities.supportsReasoning && "Reasoning", capabilities.supportsVision && "Vision"].filter(Boolean).join(" · ");
+}
+
+export const OPENROUTER_HIDDEN_SELECTION = "Đang dùng · ngoài danh sách miễn phí đã xác minh";
+
 export const OPENROUTER_CATALOG_TTL = 24 * 60 * 60 * 1000;
 export const OPENROUTER_COOLDOWN = 15 * 60 * 1000;
 

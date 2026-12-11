@@ -49,6 +49,7 @@ import {
 	pendingProblemDismissalOf,
 } from "./native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
+import { QUIZ_BATCH_TOOL, gradeQuizBatch, parseQuizBatch, quizBatchAnswer } from "./quiz-batch.ts";
 import { isPluginQuestionJson, type JsonValue, type PluginQuestionOccurrence } from "./plugin-questions.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
 
@@ -314,6 +315,13 @@ export function inputAppends(
 			if (!pending || pending.toolCallId !== input.toolCallId) {
 				throw new ChatInputError("answer input targets no pending question call");
 			}
+			if (pending.tool === QUIZ_BATCH_TOOL) {
+				const batch = parseQuizBatch(pending.input);
+				const result = batch && gradeQuizBatch(batch, input.answer.batch?.selections);
+				if (!result || input.answer.dismissed || input.answer.images) throw new ChatInputError("Hãy chọn một đáp án cho mỗi câu trong bài trắc nghiệm.");
+				return [newAnswerResult(input.toolCallId, pending.tool, quizBatchAnswer(result))];
+			}
+			if (input.answer.batch) throw new ChatInputError("This question does not accept batch quiz answers.");
 			return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
 		}
 		case "continue":

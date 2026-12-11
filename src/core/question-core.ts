@@ -21,6 +21,7 @@ import { Type, type Static } from "typebox";
 import { stripModelValueDebris } from "./value-debris.ts";
 import { expandCitationsForModel } from "./citations.ts";
 import type { PluginSubmissionImages } from "./plugin-submissions.ts";
+import type { QuizBatchResult } from "./quiz-batch.ts";
 
 // ─── shared types ───────────────────────────────────────────────────────────
 
@@ -437,6 +438,7 @@ export interface QuestionData {
  *  toolCallId restated — the toolResult message already carries it. */
 export interface QuestionAnswerData {
 	kind: QuestionKind;
+	batch?: QuizBatchResult;
 	/** The persisted call's tool NAME (owner, 2026-10-09): probe-phase
 	 *  calls are `probe`/`recall`, teach calls `quiz`/`explain` — the
 	 *  cards label by it ("Probe"/"Recall"), so the phase boundary is
@@ -817,6 +819,12 @@ export function dismissedAnswer(kind: QuestionKind, questionText: string): Quest
 
 export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, unknown> {
 	if (ad.dismissed) return { kind: ad.kind, dismissed: true };
+	if (ad.batch) return {
+		kind: "quiz_batch", score: ad.batch.score, total: ad.batch.total,
+		missed: ad.batch.missed.map(({ index, selected, correct, topic }) => ({
+			question: index + 1, selected, correct, ...(topic ? { topic } : {}),
+		})),
+	};
 	const out: Record<string, unknown> = { kind: ad.kind };
 	if (ad.dontKnow) out.dontKnow = true;
 	// Array.isArray: the seam is called with `unknown` answers (test

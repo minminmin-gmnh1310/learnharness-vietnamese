@@ -126,6 +126,8 @@ export function practiceMistakes(ids?: readonly string[]) {
 	const byId = new Map(stores.mistakeStore.list().map((mistake) => [mistake.id, mistake]));
 	return ids.flatMap((id) => {
 		const mistake = byId.get(id);
+		// Seed only the diagnostic pattern. The original item and its answers
+		// would invite a repeat instead of fresh retrieval.
 		return mistake ? [{ topic: mistake.topic, coreGap: mistake.coreGap, rule: mistake.rule }] : [];
 	});
 }

@@ -25,6 +25,7 @@ import { findTool } from "./tools/find.ts";
 import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
 import { healToolRecord } from "./tools/heal.ts";
+import { quizBatchTool } from "./tools/quiz-batch.ts";
 import type { GraphStore } from "../core/ports.ts";
 
 export { jobTools };
@@ -447,6 +448,7 @@ export function createTeacherTools(
 		filterEnabledTools(
 			{
 			...quizzing,
+			quiz_batch: quizBatchTool(),
 			ask_user_question: askUserQuestionTool,
 			// The learner-filesystem set is always-on (user-decided 2026-09,
 			// sources v1): the teacher locates and reads learner-referenced

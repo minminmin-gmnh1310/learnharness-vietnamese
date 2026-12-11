@@ -601,7 +601,10 @@ export class SessionModel {
 	 *  question answers are excluded: a busy refusal needs explicit retry,
 	 *  never an automatic second grading attempt. */
 	async postInputEvent(input: ChatInput, signal?: AbortSignal, onPostPending?: (pending: boolean) => void): Promise<Response> {
-		const body = JSON.stringify({ chatId: this.chatId, input });
+		const submitted = input.type === "answer" && input.answer.batch
+			? { ...input, answer: { batch: { selections: input.answer.batch.selections } } }
+			: input;
+		const body = JSON.stringify({ chatId: this.chatId, input: submitted });
 		const init: RequestInit = {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },

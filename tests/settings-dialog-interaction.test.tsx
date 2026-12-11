@@ -46,7 +46,12 @@ function fixture({ routing = false, offlineCli = false } = {}) {
 		if (String(input) === "/api/keys") return Response.json({ keys: [], providers: [] });
 		if (String(input) === "/api/settings/prompts") return Response.json({ prober: [], teacher: [], practice: [] });
 		if (String(input) === "/api/models") return Response.json({
-			models: routing ? [{ provider: "openrouter", id: "meta/muse-ember-1.1:free", input: ["text"] }, ...(offlineCli ? [] : [claude])] : [],
+			// Unverified and paid entries may remain in the raw picker catalog.
+			models: routing ? [
+				{ provider: "openrouter", id: "vendor/paid", input: ["text", "image"] },
+				{ provider: "openrouter", id: "meta/muse-ember-1.1:free", input: ["text"] },
+				...(offlineCli ? [] : [claude]),
+			] : [],
 			routingModels: offlineCli ? [claude] : [],
 			slots: {}, providers: routing ? [
 				{ id: "claude-code", keyPresent: !offlineCli }, { id: "custom", keyPresent: true }, { id: "anthropic", keyPresent: true },
@@ -159,10 +164,34 @@ it("Agent Routing settings displays five roles and saves the exact free ID and A
 	assert.equal(recommended.verifier?.reasoningEffort, "high");
 	assert.deepEqual(recommended.teacher?.fallbacks, [{ provider: "openrouter", id: "fixture/flash:free" }]);
 	assert.match(panel.textContent ?? "", /Tools/);
-	const toggle = panel.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+	const toggle = [...panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+		.find((input) => input.closest("label")?.textContent?.includes("Cho phép dự phòng"))!;
 	Object.defineProperty(toggle, "checked", { configurable: true, value: true });
 	await act(async () => { toggle.dispatchEvent(new window.Event("click", { bubbles: true })); });
 	assert.equal(lastRouting()?.allowPaidBaselineFallback, true);
+});
+
+it("routing uses the same verified filter for primary, Baseline and backup selectors", async () => {
+	const f = fixture({ routing: true });
+	await f.mount(); await f.open("agentRouting");
+	const panel = byTest("section-agentRouting");
+	const toggle = [...panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+		.find((input) => input.closest("label")?.textContent?.includes("Chỉ hiện model miễn phí"))!;
+	assert.equal(toggle.checked, true);
+	const modelLists: HTMLSelectElement[] = [];
+	for (const label of ["Baseline", "Trợ giảng chính", "Dự phòng · Trợ giảng chính", "Đọc ảnh & Biểu đồ"]) {
+		const provider = panel.querySelector<HTMLSelectElement>(`select[aria-label="Nhà cung cấp · ${label}"]`)!;
+		Object.defineProperty(provider, "value", { configurable: true, value: "openrouter" });
+		await act(async () => { provider.dispatchEvent(new window.Event("change", { bubbles: true })); });
+		const model = panel.querySelector<HTMLSelectElement>(`select[aria-label="Mô hình · ${label}"]`)!;
+		assert.equal(model.querySelector('option[value="vendor/paid"]'), null);
+		assert.match(model.textContent ?? "", /Tools/);
+		modelLists.push(model);
+	}
+	Object.defineProperty(toggle, "checked", { configurable: true, value: false });
+	await act(async () => { toggle.dispatchEvent(new window.Event("click", { bubbles: true })); });
+	assert.deepEqual(f.routingWrites.at(-1), { openrouterFreeOnly: false });
+	assert.ok(modelLists.every((model) => model.querySelector('option[value="vendor/paid"]')));
 });
 
 it("every primary role and the Baseline list configured providers and save manual IDs with their selected provider", async () => {

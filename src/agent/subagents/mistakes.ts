@@ -6,6 +6,7 @@ import type { LhMessage } from "../../core/native-messages.ts";
 import { PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, sendToUserText } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
 import type { QuestionAnswerData } from "../../core/question-core.ts";
+import { QUIZ_BATCH_TOOL } from "../../core/quiz-batch.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "./submit-agent.ts";
 
@@ -53,6 +54,19 @@ export function mistakeEvidence(messages: readonly LhMessage[], fromIndex = 0): 
 	let awaiting: MistakeEvidence[] = [];
 	for (const [index, message] of messages.entries()) {
 		if (message.role === "toolResult" && !message.isError && (QUESTION_TOOLS as readonly string[]).includes(message.toolName)) {
+			if (message.toolName === QUIZ_BATCH_TOOL) {
+				const batch = (message.details as QuestionAnswerData | undefined)?.batch;
+				if (index >= fromIndex && Array.isArray(batch?.missed)) {
+					for (const miss of batch.missed) {
+						if (!miss || !Number.isInteger(miss.index) || typeof miss.question !== "string" ||
+							typeof miss.selected !== "string" || typeof miss.correct !== "string") continue;
+						evidence.push({ key: `question:${message.id ?? message.toolCallId}:batch:${miss.index}`,
+							messageId: message.id, question: miss.question, userAnswer: miss.selected, correctAnswer: miss.correct,
+							feedback: typeof miss.explanation === "string" ? miss.explanation : undefined, grade: "missed" });
+					}
+				}
+				continue;
+			}
 			const assessment = questionEvidence(message.details);
 			if (assessment) {
 				const item = { ...assessment, key: `question:${message.id ?? message.toolCallId}`, messageId: message.id };

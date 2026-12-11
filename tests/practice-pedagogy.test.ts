@@ -28,6 +28,19 @@ const pose: ProblemInput = {
 };
 const solve = { outcome: "solved" as const, verdict: "Derived independently.", rung: null, missClass: null, retest: false };
 
+test("teacher and practice prompts require fresh variants with mode and Transfer scaling", () => {
+	for (const agent of ["teacher", "practice"] as const) {
+		const fast = composeInstructions(agent, undefined, "fast");
+		assert.match(fast, /never re-ask the same question, numbers, or sentence/i);
+		assert.match(fast, /fresh numbers or surface wording and the same structure/);
+		assert.match(fast, /higher Transfer levels, add a small structural twist/);
+		assert.match(fast, /quiz_batch/);
+		for (const mode of ["balanced", "deep"] as const) {
+			assert.match(composeInstructions(agent, undefined, mode), /fresh numbers or context and a mild structural twist/);
+		}
+	}
+});
+
 function toolPair(name: string, id: string, args: ToolCall["arguments"], isError = false): LhMessage[] {
 	return [
 		{ id: `a_${id}`, role: "assistant", api: "faux", provider: "fixture", model: "fixture", timestamp: 1, stopReason: "toolUse",

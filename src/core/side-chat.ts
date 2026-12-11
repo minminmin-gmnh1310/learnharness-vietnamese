@@ -43,6 +43,7 @@ import { messageMarkdown } from "./session-markdown.ts";
 import { answeredOptionLetters } from "./answer-presentation.ts";
 import { displayedOptionLetter, questionDisplayOptions, type QuestionAnswerData } from "./question-core.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
+import { QUIZ_BATCH_TOOL } from "./quiz-batch.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
 import { pluginProblemForCall, readPluginProblemSubmission } from "./plugin-problems.ts";
@@ -368,6 +369,14 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 		lines.push("The learner skipped this question.");
 		return lines.join("\n\n");
 	}
+	if (result.toolName === QUIZ_BATCH_TOOL && Array.isArray(answer.batch?.missed)) {
+		lines.push(`Score: ${answer.batch.score}/${answer.batch.total}.`);
+		for (const miss of answer.batch.missed) {
+			if (!miss || typeof miss.question !== "string") continue;
+			lines.push(`**Q:** ${miss.question}\n\nLearner answer: ${miss.selected}\n\nCorrect answer: ${miss.correct}\n\n${miss.explanation}`);
+		}
+		return lines.join("\n\n");
+	}
 	const chosen = new Set((answer.answers ?? []).map((a) => a.index));
 	const correct = new Set(answer.correctIndices ?? []);
 	const isQuiz = answer.kind === "quiz";
@@ -399,6 +408,7 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 
 /** An OPEN question: the learner-visible half only — never the key. */
 function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string): string | null {
+	if (tool === QUIZ_BATCH_TOOL) return "### OPEN quiz batch — the learner is answering it now. The answer key is hidden.";
 	if (!input || typeof input !== "object") return null;
 	const args = input as Record<string, unknown>;
 	const question = typeof args.question === "string" ? args.question.trim() : "";

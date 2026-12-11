@@ -162,6 +162,10 @@ test("Mistakes API follows current Subject and Practice receives only the select
 	const targets = practiceMistakes(saved.mistakeIds);
 	const prompt = composeInstructions("practice", undefined, "fast", undefined, targets);
 	assert.match(prompt, /Bài luyện từ Sổ lỗi/);
+	assert.match(prompt, /chỉ làm mẫu chẩn đoán/);
+	assert.match(prompt, /Tuyệt đối không lặp nguyên đề, số liệu hay câu văn/);
+	assert.match(prompt, /Luyện lại lỗi này.+Ôn dồn lỗi môn này/);
+	assert.match(prompt, /same reasoning with fresh numbers or surface wording and the same structure/);
 	assert.ok(prompt.includes(base.coreGap) && prompt.includes(base.rule));
 	assert.doesNotMatch(prompt, /Dao động cưỡng bức/);
 	assert.doesNotMatch(composeInstructions("teacher", undefined, "fast", undefined, targets), /Bài luyện từ Sổ lỗi/);

@@ -361,6 +361,7 @@ export type AgentRoutingSettings = Partial<Record<AgentRoutingRole, AgentRouteSe
 	baseline?: AgentModelRef;
 	strategy?: AgentRecommendationStrategy;
 	allowPaidBaselineFallback?: boolean;
+	openrouterFreeOnly?: boolean;
 };
 
 export function isAgentRecommendationStrategy(value: unknown): value is AgentRecommendationStrategy {
@@ -757,6 +758,7 @@ function sanitizeAgentRouting(raw: unknown): AgentRoutingSettings {
 	if (isAgentModelRef(options.baseline)) out.baseline = { provider: options.baseline.provider, id: options.baseline.id };
 	if (isAgentRecommendationStrategy(options.strategy)) out.strategy = options.strategy;
 	if (typeof options.allowPaidBaselineFallback === "boolean") out.allowPaidBaselineFallback = options.allowPaidBaselineFallback;
+	if (typeof options.openrouterFreeOnly === "boolean") out.openrouterFreeOnly = options.openrouterFreeOnly;
 	for (const role of AGENT_ROUTING_ROLES) {
 		const row = options[role];
 		if (!row || typeof row !== "object" || Array.isArray(row)) continue;

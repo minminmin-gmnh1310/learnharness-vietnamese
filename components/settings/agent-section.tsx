@@ -696,6 +696,7 @@ export function AgentSection({
 									>
 										<ModelMenuList
 											models={catalog ?? undefined}
+											openrouterFreeOnly={body?.agentRouting?.openrouterFreeOnly}
 											effectiveId={modelId}
 											effectiveProvider={provider}
 											vision={slot === "vision"}

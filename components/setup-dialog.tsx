@@ -530,6 +530,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 												>
 													<ModelMenuList
 														models={slotCatalog}
+														openrouterFreeOnly={catalog?.agentRouting?.openrouterFreeOnly}
 														effectiveId={entry?.id}
 														effectiveProvider={entry?.provider}
 														vision={slot === "vision"}

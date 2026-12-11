@@ -26,6 +26,7 @@ import {
 	type TeacherToolContext,
 } from "./tools.ts";
 import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
+import { quizBatchTool } from "./tools/quiz-batch.ts";
 import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution } from "./plugin-problem-tools.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
@@ -517,6 +518,7 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
 	// options-unwrap; now it gets the full standard heal like every tool.
 	return healToolRecord({
 		quiz,
+		quiz_batch: quizBatchTool(),
 		ask_user_question: askUserQuestionTool,
 	});
 }
@@ -524,7 +526,7 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
 /**
  * The PRACTITIONER (practice sessions, owner design 2026-10-04): built
  * from turn 1 of a kind:"practice" session — no prober→teacher split,
- * no plan tools, no question tools. Its registry is problem + conclude
+ * no plan tools. Its registry is problem + conclude + the MCQ batch tool
  * alongside file, image-display, research/PDF and gated graph-reader tools
  * (tools/practice.ts); the doctrine prompt (prompts/practice/) carries the
  * method. A successful problem pose ends

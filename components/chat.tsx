@@ -101,6 +101,8 @@ import { practiceProblemForCall } from "@/src/core";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
+import { QuizBatchSummary, QuizCard, quizDraftKey } from "@/components/quiz-card";
+import { QUIZ_BATCH_LABEL, QUIZ_BATCH_TOOL, gradeQuizBatch, parseQuizBatch, quizBatchAnswer } from "@/src/core";
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
@@ -470,6 +472,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 									/>
 								);
 							case "tool-quiz":
+							case "tool-quiz_batch":
 							case "tool-probe":
 							case "tool-ask_user_question":
 							case "tool-explain":
@@ -481,6 +484,16 @@ const TranscriptMessage = memo(function TranscriptMessage({
 								// Pending/streaming questions live in the dock, not the
 								// transcript; answered ones render as graded records.
 								if (part.state === "output-available") {
+									if (part.type === "tool-quiz_batch") {
+										const answer = part.output as QuestionAnswerData | undefined;
+										const batch = parseQuizBatch(part.input);
+										const result = batch && gradeQuizBatch(batch, answer?.batch?.selections);
+										if (result) return <div key={pi} id={part.answerMessageId ? messageAnchorId(part.answerMessageId) : undefined}
+											className="rounded-lg border bg-card px-3 py-2">
+											<QuizBatchSummary result={result} clearDraft={part.answerMessageId && !part.answerMessageId.startsWith("c_")
+												? quizDraftKey(chatId, part.toolCallId!) : undefined} />
+										</div>;
+									}
 									return (
 										<div key={pi} id={part.answerMessageId ? messageAnchorId(part.answerMessageId) : undefined}>
 											<AnsweredCard answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
@@ -832,7 +845,7 @@ export function Chat({
 			// route parks the dismissal (202) and the settle applies it.
 			const p = pendingRef.current;
 			if (p) {
-				const question = (p.input as { question?: string } | null)?.question ?? "";
+				const question = p.tool === QUIZ_BATCH_TOOL ? QUIZ_BATCH_LABEL : (p.input as { question?: string } | null)?.question ?? "";
 				const reading = readingThinkingRef.current.trim() || undefined;
 				clearReadingThinking();
 				void closeSideThreadRef.current(); // its note lands after the skip
@@ -2675,6 +2688,7 @@ export function DockOverlay({
 	const revealPending = requiresReveal && !revealed;
 
 	const pendingId = pluginQuestion ? pluginQuestionOccurrenceKey(pluginQuestion.occurrence) : unreadablePlugin ? "unreadable-plugin-question" : pending?.key ?? null;
+	const quizBatch = pending?.tool === QUIZ_BATCH_TOOL ? parseQuizBatch(pending.input) : undefined;
 	const readingInputRef = useRef<HTMLDivElement>(null);
 	const ownsDock = !!pending || !!pluginQuestion || unreadablePlugin || !!practice;
 	const initialPendingRef = useRef(pendingId);
@@ -2823,7 +2837,7 @@ export function DockOverlay({
 	// practice and the composer keep the default 46rem. The request carries
 	// only geometry/font inputs — never typing state (#674).
 	const { appearance } = useAppearance();
-	const adaptive = appearance.adaptiveQuestions && !!pending && !pluginQuestion && !unreadablePlugin;
+	const adaptive = appearance.adaptiveQuestions && !!pending && !quizBatch && !pluginQuestion && !unreadablePlugin;
 	// Full: the card's shell may line up with the transcript's text column
 	// (dockContainerMax: block - 1rem); a set width caps it there.
 	const containerMax = dockContainerMax(blockW, rem, appearance.transcriptMaxWidth);
@@ -3119,6 +3133,11 @@ export function DockOverlay({
 									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
 									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss, () => {}); }}>Dismiss question</Button></>}
 								</div>
+							) : pending && quizBatch ? (
+								expanded ? <QuizCard key={pending.key} batch={quizBatch} draftKey={quizDraftKey(chatId, pending.key)}
+									disabled={preparing || compactionRunning || reconciliation !== "ready"}
+									onSubmit={(result) => onSubmitAnswer(quizBatchAnswer(result))} />
+									: <Button type="button" variant="ghost" className="w-full" onClick={expandAndReveal}>Mở bài trắc nghiệm</Button>
 							) : pending ? (
 								<QuestionDock
 									viewReader={nativeViewReader}

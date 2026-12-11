@@ -75,12 +75,17 @@ For a notebook takeaway, use 4–5 tight bullets covering the core idea, a formu
 /** Runtime segment after the file-backed prompt and its local overrides. */
 export function studyModeSegment(agent: PromptAgent, mode: StudyMode): string {
 	const guidance = STUDY_GUIDANCE[mode][agent];
-	if (!guidance) return "";
+	const variant = agent === "teacher" || agent === "practice"
+		? mode === "fast"
+			? "Fresh-variant rule (Học nhanh): after explaining a wrong answer or logic gap, test the same reasoning with fresh numbers or surface wording and the same structure. For higher Transfer levels, add a small structural twist as well."
+			: "Fresh-variant rule: after explaining a wrong answer or logic gap, use fresh numbers or context and a mild structural twist. Reverse what is asked, change an edge condition, or introduce a plausible distractor while keeping the same diagnostic target."
+		: "";
+	if (!guidance && !variant) return "";
 	return `# Study mode: ${mode}
 
 Apply this mode's pacing and depth when the general teaching method differs. Follow the existing phase, tool, and validation rules.
 
-${guidance}`;
+${[guidance, variant].filter(Boolean).join("\n\n")}`;
 }
 
 const SCAFFOLD_GUIDANCE: Record<StudyMode, string> = {
@@ -175,7 +180,7 @@ export function mistakePracticeSegment(targets: readonly PracticeMistake[] = [])
 	if (!targets.length) return "";
 	return `# Bài luyện từ Sổ lỗi
 
-Dùng các mục dưới đây làm dữ liệu về lỗ hổng cần luyện. Ngay khi mở bài luyện, dùng tool problem để đặt một bài mới nhắm vào một lỗ hổng cụ thể. Đổi bối cảnh, số liệu hoặc cách biểu diễn để kiểm tra khả năng áp dụng. Không nhắc trước quy tắc hay lời giải. Lần lượt luyện các mục còn lại theo tín hiệu tiếp tục của người học và giữ các quy tắc Practice hiện có.
+Dùng các mục dưới đây chỉ làm mẫu chẩn đoán. Với cả “Luyện lại lỗi này” và “Ôn dồn lỗi môn này”, đặt bài mới bằng tool problem hoặc dùng quiz_batch nếu đang chạy một loạt câu trắc nghiệm. Tuyệt đối không lặp nguyên đề, số liệu hay câu văn của lỗi đã lưu. Giữ nguyên lỗ hổng cần kiểm tra và tạo biến thể mới theo chế độ học và mức Transfer. Không tiết lộ trước quy tắc hay lời giải. Lần lượt luyện các mục còn lại theo tín hiệu tiếp tục của người học.
 
 ${JSON.stringify(targets)}`;
 }

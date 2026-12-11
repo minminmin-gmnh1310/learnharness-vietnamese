@@ -1,3 +1,5 @@
+import { QUIZ_BATCH_TOOL } from "./quiz-batch.ts";
+
 /**
  * Wave D: these scans read VIEW messages (core/view.ts LhViewMessage — the
  * client's grouped transcript). The part shapes are the same vocabulary the
@@ -52,6 +54,7 @@ export interface PendingQuestion extends PendingToolCall {
  * probe-phase names join their teach twins; old records keep teach names. */
 export const QUESTION_TOOLS = [
 	"quiz",
+	QUIZ_BATCH_TOOL,
 	"probe",
 	"ask_user_question",
 	"explain",
@@ -62,7 +65,7 @@ export const QUESTION_TOOLS = [
  *  path and the dock must never disagree on what a tool is). The probe
  *  names fold onto their teach kinds — the dock is kind-driven. */
 export function toolQuestionKind(tool: string): "quiz" | "ask" | "explain" {
-	return tool === "quiz" || tool === "probe" ? "quiz" : tool === "explain" || tool === "recall" ? "explain" : "ask";
+	return tool === "quiz" || tool === "probe" || tool === QUIZ_BATCH_TOOL ? "quiz" : tool === "explain" || tool === "recall" ? "explain" : "ask";
 }
 
 /** Tools fulfilled by background sub-agent jobs (W2/W6). */
@@ -192,5 +195,3 @@ export function streamingToolActivity(messages: UIMessage[]): string | null {
 	}
 	return null;
 }
-
-
