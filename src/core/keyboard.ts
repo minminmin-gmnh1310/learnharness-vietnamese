@@ -39,7 +39,8 @@ export type KeyAction =
 	| "toggle-user-thinking"
 	| "toggle-why"
 	| "toggle-agent-thinking"
-	| "toggle-question-thread";
+	| "toggle-question-thread"
+	| "toggle-response-dock";
 
 /** Where the cheat sheet groups an action (display only — dispatch is
  *  global; a seam that isn't mounted simply no-ops). */
@@ -76,6 +77,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "mod+y" },
 	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
 	{ id: "toggle-question-thread", label: "Question · ask for a nudge (side thread)", scope: "chat", binding: "mod+j" },
+	{ id: "toggle-response-dock", label: "Mở/thu gọn khung trả lời", scope: "chat", binding: "mod+ " },
 	// Mod+F is surface-scoped: graph node search and session text Find share
 	// one action/binding. Only the currently mounted surface listens.
 	{ id: "find", label: "Find", scope: "global", binding: "mod+f" },

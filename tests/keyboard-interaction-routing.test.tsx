@@ -1,4 +1,4 @@
-import React, { act, useCallback, useRef } from "react";
+import React, { act, useCallback, useRef, useState } from "react";
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
@@ -16,6 +16,7 @@ import {
 import { useFieldCycle } from "../components/field-cycle.ts";
 import { useEnterSubmits } from "../components/enter-submits.ts";
 import { useChainNavigation, chainRow } from "../components/chain-navigation.ts";
+import { responseDockGeometry, ResponseDockKeyHint, useResponseDockShortcut } from "../components/response-dock.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { SessionFind } from "../components/session-find.tsx";
@@ -79,6 +80,59 @@ function Shortcuts() {
 	const router = { bfcacheId: "keyboard-fixture", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} };
 	return <AppRouterContext.Provider value={router}><KeyboardShortcuts /></AppRouterContext.Provider>;
 }
+
+it("Ctrl+Space opens and focuses the response field, and closing restores transcript navigation", async () => {
+	const f = fixture();
+	let aborts = 0;
+	function Dock() {
+		const [expanded, setExpanded] = useState(false);
+		const dockRef = useRef<HTMLDivElement>(null);
+		const scrollRef = useRef<HTMLDivElement>(null);
+		const { onKeyDownCapture } = useResponseDockShortcut({
+			questionKey: "question", expanded, dockRef, scrollRef,
+			open: () => setExpanded(true), close: () => setExpanded(false),
+		});
+		return <>
+			<div ref={scrollRef} data-testid="response-transcript" style={{ overflow: "auto" }} />
+			<div ref={dockRef} onKeyDownCapture={onKeyDownCapture}>
+				{expanded ? <div role="textbox" contentEditable data-testid="response-answer" data-response-dock-focus="" />
+					: <button data-testid="response-open"><ResponseDockKeyHint /></button>}
+			</div>
+		</>;
+	}
+	await f.render(<><Shortcuts /><Dock /></>);
+	const onAbort = () => { aborts++; };
+	window.addEventListener("lh:kbd-abort-turn", onAbort);
+	try {
+		const transcript = get("response-transcript");
+		assert.equal(get("response-open").textContent, formatBinding("mod+ "));
+		const open = await f.key(transcript, " ", { ctrlKey: true, code: "Space" });
+		assert.equal(open.defaultPrevented, true);
+		assert.equal(f.focus(), get("response-answer"));
+		const escape = await f.key(get("response-answer"), "Escape");
+		assert.equal(escape.defaultPrevented, true);
+		assert.equal(f.focus(), transcript);
+		assert.equal(transcript.tabIndex, -1);
+		assert.equal(aborts, 0);
+		for (const key of ["ArrowUp", "ArrowDown", "PageUp", "PageDown"]) {
+			assert.equal((await f.key(transcript, key)).defaultPrevented, false, `${key} is reserved for native scrolling`);
+			assert.equal(f.focus(), transcript);
+		}
+		await f.key(transcript, " ", { ctrlKey: true, code: "Space" });
+		await f.key(get("response-answer"), " ", { ctrlKey: true, code: "Space" });
+		assert.equal(f.focus(), transcript);
+	} finally { window.removeEventListener("lh:kbd-abort-turn", onAbort); }
+});
+
+it("the response dock uses half the unused left margin while preserving the right edge", () => {
+	for (const [available, base] of [[1200, 736], [1400, 920], [736, 736], [520, 520]] as const) {
+		const { width, margin } = responseDockGeometry(available, base);
+		assert.equal(margin, (available - base) / 2);
+		assert.equal(width - base, margin / 2);
+		assert.equal(available - margin - width, margin / 2);
+		assert.equal(available - margin, (available + base) / 2, "same diagram boundary as the centered dock");
+	}
+});
 
 it("one Escape closes only the cheat sheet's original owner and cannot reach abort fallback until the next event", async () => {
 	const f = fixture(); let aborts = 0;

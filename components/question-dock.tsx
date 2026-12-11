@@ -1,5 +1,6 @@
 "use client";
 
+import { ResponseDockKeyHint } from "./response-dock";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
@@ -353,7 +354,7 @@ export function QuestionDockBar({
 					</span>
 				</span>
 				<span className="flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-					Open <ChevronRightIcon className="size-3.5" />
+					Open <ChevronRightIcon className="size-3.5" /> <ResponseDockKeyHint />
 				</span>
 			</button>
 		);
@@ -373,6 +374,7 @@ export function QuestionDockBar({
 			<span className="min-w-0 flex-1 text-muted-foreground">
 				<QuestionPreview>{question}</QuestionPreview>
 			</span>
+			<ResponseDockKeyHint />
 			<span className="flex shrink-0 items-center gap-1 text-xs font-medium">
 				Answer <ArrowDownIcon className="size-3.5" />
 			</span>
@@ -1133,6 +1135,7 @@ function QuestionDockForm({
 					</div>
 					{qd.mode === "text" ? (
 						<PathInput
+							data-response-dock-focus=""
 							value={text}
 							onValueChange={(value) => {
 								answerTextRef.current = value;
@@ -1162,6 +1165,7 @@ function QuestionDockForm({
 						/>
 					) : (
 						<PathInput
+							data-response-dock-focus=""
 							ref={thinkingRef}
 							value={thinking}
 							onValueChange={(value) => {

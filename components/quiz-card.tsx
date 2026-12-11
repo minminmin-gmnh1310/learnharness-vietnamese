@@ -39,11 +39,12 @@ export function QuizBatchSummary({ result, clearDraft }: { result: QuizBatchResu
 	</div>;
 }
 
-export function QuizCard({ batch, draftKey, disabled, onSubmit }: {
+export function QuizCard({ batch, draftKey, disabled, onSubmit, onStop }: {
 	batch: QuizBatch;
 	draftKey: string;
 	disabled?: boolean;
 	onSubmit: (result: QuizBatchResult) => void;
+	onStop?: () => void;
 }) {
 	const [selections, setSelections] = useState(() => readDraft(draftKey, batch.questions.length));
 	const item = batch.questions[selections.length];
@@ -62,7 +63,13 @@ export function QuizCard({ batch, draftKey, disabled, onSubmit }: {
 		event.stopPropagation();
 		choose(number);
 	};
-	return <section tabIndex={0} onKeyDown={onKeyDown} aria-label={QUIZ_BATCH_LABEL} className="grid max-h-[55dvh] gap-3 overflow-y-auto px-4 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+	return <section data-response-dock-focus="" tabIndex={0} onKeyDown={onKeyDown} aria-label={QUIZ_BATCH_LABEL} className="grid max-h-[55dvh] gap-3 overflow-y-auto px-4 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+		{batch.mastery && <header className="flex flex-wrap items-center justify-between gap-2">
+			<h3 className="font-semibold">{batch.mastery === "check" ? "Kiểm tra tổng kết" : "Kiểm tra lại phần còn yếu"}</h3>
+			{onStop && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={onStop}>
+				{batch.mastery === "check" ? "Bỏ qua kiểm tra" : "Dừng ôn lại"}
+			</Button>}
+		</header>}
 		{item && <>
 			<p aria-live="polite" className="font-medium">Câu {selections.length + 1}/{batch.questions.length}{item.topic && ` · ${item.topic}`}</p>
 			<ToolContentResponse>{item.question}</ToolContentResponse>

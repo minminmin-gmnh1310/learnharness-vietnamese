@@ -136,6 +136,10 @@ export function KeyboardShortcuts() {
 				case "cheat-sheet":
 					handlersRef.current.setCheatOpen(true);
 					break;
+				case "toggle-response-dock":
+					if (e.repeat || composingQuestionKey(e) || pluginQuestionKeySuppressed(e)) break;
+					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
+					break;
 				case "toggle-why":
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;

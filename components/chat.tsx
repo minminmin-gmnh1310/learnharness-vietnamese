@@ -103,6 +103,7 @@ import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
 import { QuizBatchSummary, QuizCard, quizDraftKey } from "@/components/quiz-card";
+import { ResponseDockKeyHint, responseDockGeometry, useResponseDockShortcut } from "./response-dock";
 import { QUIZ_BATCH_LABEL, QUIZ_BATCH_TOOL, gradeQuizBatch, parseQuizBatch, quizBatchAnswer } from "@/src/core";
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
 import { TopBar } from "@/components/top-bar";
@@ -2222,6 +2223,10 @@ export function Chat({
 					viewReader={inputViewReader}
 					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 					pending={pending}
+					onStopMastery={() => {
+						if (!pending) return;
+						void dismissQuestion(pending.toolCallId, dismissedAnswer("quiz", QUIZ_BATCH_LABEL), pending.key);
+					}}
 					onPrepareBuiltin={prepareBuiltin}
 					onBuiltinPendingInput={question => { const target = builtinTarget(question); return !!target && !!pluginManager?.hasPendingSubmissionInput(target); }}
 					onPrepareThinking={prepareThinking}
@@ -2583,6 +2588,7 @@ export function DockOverlay({
 	pricing,
 	composer,
 	onSubmitAnswer,
+	onStopMastery,
 	chatId,
 	onModelChange,
 	agentRole,
@@ -2600,6 +2606,7 @@ export function DockOverlay({
 	/** The local session body, outside the transcript's clipping container. */
 	statsPortalHostRef?: React.RefObject<HTMLElement | null>;
 	pending: ReturnType<typeof pendingQuestionOf>;
+	onStopMastery?: () => void;
 	onPrepareBuiltin: PrepareBuiltinSubmission;
 	onBuiltinPendingInput: (question: QuestionData) => boolean;
 	onPrepareThinking: PrepareThinkingSubmission;
@@ -2858,6 +2865,7 @@ export function DockOverlay({
 		: null;
 	const dockW = Math.min(adaptedW ?? DOCK_W, blockW || Infinity);
 	const flankW = Math.round(blockW / 2 - dockW / 2 - 2 * MARGIN_GAP);
+	const responseGeometry = pending && blockW > 0 ? responseDockGeometry(blockW, dockW) : undefined;
 	const dockRef = useRef<HTMLDivElement>(null);
 	const widthMorphRef = useRef<ReturnType<typeof createDockWidthMorph> | null>(null);
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
@@ -2966,10 +2974,15 @@ export function DockOverlay({
 		});
 	};
 	const expandAndReveal = () => {
+		explicitlyClosed.current = null;
 		setRevealed(true); // the teach-check invitation was accepted (W5)
 		setExpanded(true);
 		void suppressFoldDuringReveal();
 	};
+	const { onKeyDownCapture, manuallyClosed: explicitlyClosed } = useResponseDockShortcut({
+		questionKey: pending?.key ?? null, expanded, dockRef, scrollRef,
+		open: expandAndReveal, close: () => setExpanded(false),
+	});
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
@@ -3025,6 +3038,7 @@ export function DockOverlay({
 				// left the bottom.
 				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
 			} else if (d < EXPAND_DIST) {
+				if (explicitlyClosed.current !== null && explicitlyClosed.current === prevPendingIdRef.current) return;
 				// Teach checks stay collapsed until the learner opens them (W5): the
 				// at-bottom auto-expand would pop the form over the teaching.
 				if (requiresRevealRef.current && !revealedRef.current) return;
@@ -3034,7 +3048,7 @@ export function DockOverlay({
 		};
 		el.addEventListener("scroll", onScroll, { passive: true });
 		return () => el.removeEventListener("scroll", onScroll);
-	}, [scrollRef, scrollToBottom]);
+	}, [scrollRef, scrollToBottom, explicitlyClosed]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
 	// Only ever called with NATURAL heights — never the animated mid-morph
@@ -3079,14 +3093,17 @@ export function DockOverlay({
 	// measured its natural target at the final width; same duration/easing.
 	useIsoLayoutEffect(() => {
 		const el = dockRef.current;
-		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
+		if (el) widthMorphRef.current?.layout(el, responseGeometry?.width ?? adaptedW ?? DOCK_W, measureBlock);
 	});
 
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
-				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+				<div ref={dockRef} data-dock-width={responseGeometry?.width ?? adaptedW ?? undefined} className={DOCK}
+					onKeyDownCapture={onKeyDownCapture}
+					style={responseGeometry ? { width: `calc(100% - ${responseGeometry.margin}px)`, maxWidth: responseGeometry.width, marginRight: responseGeometry.margin }
+						: adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
@@ -3138,8 +3155,8 @@ export function DockOverlay({
 							) : pending && quizBatch ? (
 								expanded ? <QuizCard key={pending.key} batch={quizBatch} draftKey={quizDraftKey(chatId, pending.key)}
 									disabled={preparing || compactionRunning || reconciliation !== "ready"}
-									onSubmit={(result) => onSubmitAnswer(quizBatchAnswer(result))} />
-									: <Button type="button" variant="ghost" className="w-full" onClick={expandAndReveal}>Mở bài trắc nghiệm</Button>
+									onSubmit={(result) => onSubmitAnswer(quizBatchAnswer(result))} onStop={onStopMastery} />
+									: <Button type="button" variant="ghost" className="w-full" onClick={expandAndReveal}>Mở bài trắc nghiệm <ResponseDockKeyHint /></Button>
 							) : pending ? (
 								<QuestionDock
 									viewReader={nativeViewReader}

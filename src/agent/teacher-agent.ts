@@ -13,7 +13,7 @@ import {
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { effectivePromptSegments, mistakePracticeSegment, pedagogySegment, practiceHistorySegment, studyModeSegment, subjectMemorySegment, subjectPromptSegment, type PracticeMistake } from "./prompt-segments.ts";
+import { effectivePromptSegments, mistakePracticeSegment, pedagogySegment, planMasterySegment, practiceHistorySegment, studyModeSegment, subjectMemorySegment, subjectPromptSegment, type PracticeMistake } from "./prompt-segments.ts";
 import type { PracticePedagogyState } from "../core/practice-pedagogy.ts";
 import type { Subject } from "../core/contracts/subject.ts";
 import { DEFAULT_STUDY_MODE, type StudyMode } from "../core/settings.ts";
@@ -26,6 +26,7 @@ import {
 	type TeacherToolContext,
 } from "./tools.ts";
 import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
+import { planMasteryState } from "../core/mastery-check.ts";
 import { quizBatchTool } from "./tools/quiz-batch.ts";
 import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution } from "./plugin-problem-tools.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
@@ -335,7 +336,7 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 }
 
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
+	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }, mastery?: string) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
@@ -348,7 +349,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const composedPrompt = opts.promptSwitches || studyMode !== DEFAULT_STUDY_MODE || opts.subject || opts.subjectMemory || opts.mistakes?.length || opts.practicePedagogy
 		? composeInstructions(kind, opts.promptSwitches, studyMode, opts.subject, opts.mistakes, opts.practicePedagogy, opts.subjectMemory)
 		: composedInstructions[kind]!;
-	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
+	const builtinPrompt = [composedPrompt, mastery, narrationGuard && SEND_TO_USER_DELIVERY_RULE].filter(Boolean).join("\n\n---\n\n");
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [
@@ -486,10 +487,10 @@ export function createTeacherAgent(
 	ctx?: TeacherToolContext,
 	opts: AgentBuildOptions = {},
 ) {
-	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
+	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles, opts.studyMode) : bareQuestionTools());
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
-		: undefined);
+		: undefined, undefined, ctx ? planMasterySegment(planMasteryState(ctx.chatStore.getChat(ctx.chatId))) : undefined);
 }
 
 /** The bare teach question set (tests, bare agents): quiz with the shared

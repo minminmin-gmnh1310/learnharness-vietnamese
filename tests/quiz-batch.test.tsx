@@ -71,6 +71,7 @@ test("the card advances by click and keyboard, restores drafts, and submits only
 	Object.assign(globalThis, globals);
 	const root = createRoot(document.getElementById("root")!);
 	const submitted: unknown[] = [];
+	let stopped = 0;
 	const fetch = globalThis.fetch;
 	globalThis.fetch = async () => assert.fail("Quiz selection should never make a network request");
 	const mount = () => act(async () => root.render(<QuizCard batch={quiz} draftKey="quiz" onSubmit={(result) => submitted.push(result)} />));
@@ -97,9 +98,16 @@ test("the card advances by click and keyboard, restores drafts, and submits only
 		await keydown("c");
 		assert.match(document.body.textContent ?? "", /Kết quả · 2\/3/);
 		assert.ok(document.querySelector("details"));
-		assert.deepEqual(submitted, []);
+		assert.equal(submitted.length, 0);
 		await act(async () => button("button").click());
 		assert.deepEqual(submitted, [gradeQuizBatch(quiz, [0, 0, 2])]);
+		await act(async () => root.render(<QuizCard key="retest" batch={{ ...quiz, mastery: "retest" }} draftKey="retest"
+			onSubmit={(result) => submitted.push(result)} onStop={() => stopped++} />));
+		const stop = [...document.querySelectorAll<HTMLButtonElement>("button")].find((control) => control.textContent === "Dừng ôn lại");
+		assert.ok(stop);
+		await act(async () => stop.click());
+		assert.equal(stopped, 1);
+		assert.equal(submitted.length, 1);
 	} finally {
 		await act(async () => root.unmount());
 		globalThis.fetch = fetch;

@@ -31,6 +31,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PATHS, PROMPTS_OVERRIDE_DIR } from "../../config.ts";
 import { FRAGMENT_RE, isValidSegmentPath, type PromptAgent, type PromptSegmentInfo } from "../core/prompt-segments.ts";
+import { masteryQuestionRange, MAX_REMEDIATION_ROUNDS, type planMasteryState } from "../core/mastery-check.ts";
 import type { StudyMode } from "../core/settings.ts";
 import type { Subject } from "../core/contracts/subject.ts";
 import type { MistakeFinding } from "../core/contracts/mistake.ts";
@@ -80,12 +81,29 @@ export function studyModeSegment(agent: PromptAgent, mode: StudyMode): string {
 			? "Fresh-variant rule (Học nhanh): after explaining a wrong answer or logic gap, test the same reasoning with fresh numbers or surface wording and the same structure. For higher Transfer levels, add a small structural twist as well."
 			: "Fresh-variant rule: after explaining a wrong answer or logic gap, use fresh numbers or context and a mild structural twist. Reverse what is asked, change an edge condition, or introduce a plausible distractor while keeping the same diagnostic target."
 		: "";
-	if (!guidance && !variant) return "";
+	const [min, max] = masteryQuestionRange(mode);
+	const mastery = agent === "teacher"
+		? `For the end-of-plan mastery check, call quiz_batch with mastery: "check" and ${min}–${max} interleaved questions. Tag every question with the plan stepIds it genuinely assesses. Cover every step across the batch. ${mode === "fast" ? "Use compact exam-style checks." : "You may add one or two short applied or transfer checks on the hardest ideas after the card."}`
+		: "";
+	if (!guidance && !variant && !mastery) return "";
 	return `# Study mode: ${mode}
 
 Apply this mode's pacing and depth when the general teaching method differs. Follow the existing phase, tool, and validation rules.
 
-${[guidance, variant].filter(Boolean).join("\n\n")}`;
+${[guidance, variant, mastery].filter(Boolean).join("\n\n")}`;
+}
+
+/** Validated mastery history survives compaction of the model's transcript. */
+export function planMasterySegment(state: ReturnType<typeof planMasteryState>): string {
+	if (!state?.checked && !state?.stopped) return "";
+	if (state.stopped) return "The learner stopped this plan's mastery loop. Respect that choice. Do not open another automatic check or retest for this plan.";
+	if (!state.remaining.length) {
+		return "All plan steps passed the mastery check or their targeted retest. In your wrap-up, confirm mastery briefly and say that Vở ghi is ready to review or export. This plan's automatic checks are complete.";
+	}
+	if (state.rounds >= MAX_REMEDIATION_ROUNDS) {
+		return "Both automatic remediation rounds have been used. State which steps still need work and point to Sổ lỗi (/mistakes). Do not open a third retest.";
+	}
+	return `# Plan mastery result\nOnly these stepIds still need work: ${state.remaining.join(", ")}. Write “Plan vá lỗ hổng” covering those steps only, briefly address the misconceptions, then call quiz_batch with mastery: "retest" using fresh variants for exactly those stepIds. Automatic round ${state.rounds + 1} of ${MAX_REMEDIATION_ROUNDS}. Offer “Dừng ôn lại” to leave remaining gaps in Sổ lỗi (/mistakes).`;
 }
 
 const SCAFFOLD_GUIDANCE: Record<StudyMode, string> = {

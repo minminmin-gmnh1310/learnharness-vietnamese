@@ -8,17 +8,19 @@ export const QUIZ_BATCH_LABEL = "Bài trắc nghiệm";
 
 const line = Type.String({ minLength: 1, maxLength: 2400 });
 export const quizBatchSchema = Type.Object({
+	mastery: Type.Optional(Type.Union([Type.Literal("check"), Type.Literal("retest")])),
 	questions: Type.Array(Type.Object({
 		question: line,
 		options: Type.Array(line, { minItems: 4, maxItems: 4 }),
 		explanation: line,
 		correctIndex: Type.Integer({ minimum: 0, maximum: 3, description: "Zero-based option index: A=0, B=1, C=2, D=3." }),
 		topic: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
+		stepIds: Type.Optional(Type.Array(Type.String({ pattern: "^[a-z0-9_-]+$" }), { minItems: 1, uniqueItems: true })),
 	}, { additionalProperties: false }), { minItems: 3, maxItems: 15 }),
 }, { additionalProperties: false });
 export type QuizBatch = Static<typeof quizBatchSchema>;
 
-const fold = (s: string) => s.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+export const normalizeQuizText = (s: string) => s.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
 
 export function parseQuizBatch(raw: unknown): QuizBatch | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
@@ -26,8 +28,8 @@ export function parseQuizBatch(raw: unknown): QuizBatch | undefined {
 	if (!Value.Check(quizBatchSchema, batch)) return undefined;
 	const prompts = new Set<string>();
 	for (const item of batch.questions) {
-		const prompt = fold(item.question);
-		const options = item.options.map(fold);
+		const prompt = normalizeQuizText(item.question);
+		const options = item.options.map(normalizeQuizText);
 		if (!prompt || prompts.has(prompt) || !item.explanation.trim() ||
 			(item.topic !== undefined && !item.topic.trim()) || options.includes("") || new Set(options).size !== 4) return undefined;
 		prompts.add(prompt);
@@ -42,6 +44,7 @@ export interface QuizBatchMiss {
 	correct: string;
 	explanation: string;
 	topic?: string;
+	stepIds?: string[];
 }
 
 export interface QuizBatchResult {
@@ -63,7 +66,7 @@ export function gradeQuizBatch(batch: QuizBatch, selections: unknown): QuizBatch
 		if (selected === item.correctIndex) return [];
 		return [{
 			index, question: item.question, selected: item.options[selected]!, correct: item.options[item.correctIndex]!,
-			explanation: item.explanation, ...(item.topic ? { topic: item.topic } : {}),
+			explanation: item.explanation, ...(item.topic ? { topic: item.topic } : {}), ...(item.stepIds ? { stepIds: item.stepIds } : {}),
 		}];
 	});
 	return { selections: [...selections], score: total - missed.length, total, missed };

@@ -89,7 +89,7 @@ it("injects the scope gate and mode-specific filtering into the teacher prompt",
 		assert.match(prompt, /lecture slides, PDFs, or notes[\s\S]*core to the exam or curriculum[\s\S]*Further Reading[\s\S]*References/);
 		assert.match(prompt, /Cốt lõi sẽ học[\s\S]*3–6 focused steps[\s\S]*Đã lược bỏ \/ Mở rộng/);
 		assert.match(prompt, /confirm, drop items, or bring a skipped item back in[\s\S]*wait for approval before teaching Step 1/);
-		assert.match(prompt, /Bypass this approval gate for a single direct question, one specific problem to solve, or a targeted Mistake or Practice drill/);
+		assert.match(prompt, /Bypass this approval gate and the end-of-plan mastery loop for a single direct question, one specific problem, or a standalone Mistake or Practice drill/);
 		assert.match(prompt, /at most 1–2 sentences[\s\S]*immediately return to the current step[\s\S]*only when the learner explicitly asks/);
 		assert.match(prompt, new RegExp(`# Study mode: ${mode}`));
 		assert.match(prompt, guidance[mode]);
@@ -513,7 +513,7 @@ describe("Practice settings API and effective prompt loading", () => {
 				assert.equal(row.enabled, on);
 				assert.equal(row.overrideText, text);
 				const expected = effectivePromptSegments("practice", {}).map((s) => (on && s.path === segment ? text : s.sourceText).trim()).filter(Boolean).join("\n\n---\n\n");
-				const source = loaded().split("\n\n---\n\n# Scaffolding fade and transfer ladder")[0];
+				const source = loaded().split(runtimeGuidance)[0];
 				assert.equal(source, expected, "actual composed instructions replace exactly one source fragment");
 				for (const kind of ["teacher", "prober"] as const) {
 					assert.equal(teacherAgent.composeInstructions(kind, readSettingsRecord()?.agent?.prompts ?? {}), defaults[kind]);

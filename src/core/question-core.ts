@@ -821,8 +821,8 @@ export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, un
 	if (ad.dismissed) return { kind: ad.kind, dismissed: true };
 	if (ad.batch) return {
 		kind: "quiz_batch", score: ad.batch.score, total: ad.batch.total,
-		missed: ad.batch.missed.map(({ index, selected, correct, topic }) => ({
-			question: index + 1, selected, correct, ...(topic ? { topic } : {}),
+		missed: ad.batch.missed.map(({ index, selected, correct, topic, stepIds }) => ({
+			question: index + 1, selected, correct, ...(topic ? { topic } : {}), ...(stepIds ? { stepIds } : {}),
 		})),
 	};
 	const out: Record<string, unknown> = { kind: ad.kind };

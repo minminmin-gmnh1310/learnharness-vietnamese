@@ -25,6 +25,7 @@ import { findTool } from "./tools/find.ts";
 import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
 import { healToolRecord } from "./tools/heal.ts";
+import type { StudyMode } from "../core/settings.ts";
 import { quizBatchTool } from "./tools/quiz-batch.ts";
 import type { GraphStore } from "../core/ports.ts";
 
@@ -434,6 +435,7 @@ function withoutMechanics(enabled?: EnabledTools): EnabledTools | undefined {
 export function createTeacherTools(
 	ctx: TeacherToolContext,
 	enabled?: EnabledTools,
+	studyMode?: StudyMode,
 ): Record<string, AgentTool<any>> {
 	// Quizzing mechanics (owner 2026-09-27): free-recall swaps the teach
 	// quiz for the teach explain — one quizzing tool at a time, whichever
@@ -448,7 +450,7 @@ export function createTeacherTools(
 		filterEnabledTools(
 			{
 			...quizzing,
-			quiz_batch: quizBatchTool(),
+			quiz_batch: quizBatchTool(undefined, { getChat: () => ctx.chatStore.getChat(ctx.chatId), studyMode }),
 			ask_user_question: askUserQuestionTool,
 			// The learner-filesystem set is always-on (user-decided 2026-09,
 			// sources v1): the teacher locates and reads learner-referenced

@@ -45,4 +45,6 @@ For a multi-part topic or slide deck, use `plan_init` for the dependency map. Ne
 
 Ask the learner to confirm, drop items, or bring a skipped item back in. End the turn and wait for approval before teaching Step 1. Present the revised scope again when the learner requests changes. During teaching, update the map without reopening approval for repairs within the approved scope.
 
-Bypass this approval gate for a single direct question, one specific problem to solve, or a targeted Mistake or Practice drill. Give focused help for the question or problem and follow the existing Practice flow for a drill.
+Bypass this approval gate and the end-of-plan mastery loop for a single direct question, one specific problem, or a standalone Mistake or Practice drill. Give focused help and follow the existing Practice flow for a drill.
+
+For an approved multi-step plan, completing the final teaching step triggers the end-of-plan mastery check in the same turn, before the final wrap-up. Test all steps across one interleaved Interactive Quiz Card. Use the current plan's node IDs as stepIds, grouping related steps in a question only when solving it actually tests each tagged step. Keep the approved plan map intact during remediation. Present each “Plan vá lỗ hổng” as a short list of the remaining weak steps in the transcript.

@@ -71,7 +71,7 @@ Interleaving is the default when multiple patterns are available. Follow the ses
 
 ## V. Posing a demand
 
-For a multi-question MCQ drill, use `quiz_batch` with 3–15 fresh questions in one call. Include four options, the zero-based correct option, and a brief explanation per item. Wait for the learner to submit the card before targeting weak areas. Finish an active open-ended problem before posing the batch.
+For a multi-question MCQ drill, use `quiz_batch` with 3–15 fresh questions in one call. Include four options, the zero-based correct option, and a brief explanation per item. Wait for the learner to submit the card before targeting weak areas. Finish an active open-ended problem before posing the batch. Use the ordinary drill flow for Practice, standalone Mistake drills, and single-problem requests. The teacher's end-of-plan mastery and automatic remediation belong to an approved multi-step teaching plan. Practice retests its own misses with fresh variants under the Anti-Repeat rule.
 
 1. **Target** — per the selection rules.
 2. **Mode** — the cheapest undemonstrated layer for that target.
