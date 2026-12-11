@@ -39,6 +39,7 @@ import { derivePlanStatusesLh, derivedNodeStatus } from "./contracts/plan.ts";
 import { COMPACTED_HISTORY_HEADER } from "./contracts/chat.ts";
 import type { LhMessage, LhMarkerMessage } from "./native-messages.ts";
 import { newMessageId } from "./native-messages.ts";
+export { DEFAULT_COMPACTION_THRESHOLD_TOKENS } from "./compaction-threshold.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, Model, ToolResultMessage, SystemMessage } from "@earendil-works/pi-ai";
 
@@ -52,9 +53,6 @@ export const KEEP_RECENT_TOKENS = 20_000;
 /** The reserve subtracted from the model's contextWindow when the window
  * (not the user's threshold) is the binding constraint (pi's default). */
 export const COMPACTION_RESERVE_TOKENS = 16_384;
-
-/** Factory default for the settings threshold (owner ruling: 150k). */
-export const DEFAULT_COMPACTION_THRESHOLD_TOKENS = 150_000;
 
 /** Tool-result truncation when serializing the span for the summarizer
  * (pi's mirror: long job/research results don't need verbatim inclusion
@@ -427,7 +425,7 @@ Write the summary with EXACTLY these sections, in this order:
 The most detailed picture you can give of what this learner knows and how that EVOLVED across the session: what they answered and how well (quiz outcomes, correct reasoning, mistakes), their stated or displayed confidence, misconceptions that surfaced, which were corrected and which still stand. This section carries the most weight — future teaching decisions hang on it.
 
 ## The teaching arc
-How the session progressed: what was covered and in what order, which explanations landed and which didn't, how the learner responded, where the momentum went. Include probe-phase findings if present.
+Preserve the learner's approved scope and any explicit exclusions. Record what was covered and in what order, what landed, and how the learner responded. Include probe-phase findings if present.
 
 ## The plan dependency tree
 Reproduce the session's current plan tree verbatim from the structure below — do not drop nodes, edges, or statuses.

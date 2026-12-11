@@ -5,6 +5,7 @@ import { GENZSHOP_PROVIDER } from "../core/auth-keys.ts";
 import { genzshopVisibleContent } from "../core/genzshop-output.ts";
 import { DEFAULT_STUDY_MODE, type StudyMode } from "../core/settings.ts";
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
+import { DYNAMIC_GUIDANCE_BOUNDARY } from "./prompt-prefix.ts";
 
 const { id: provider, label, envVar, baseUrl, models: builtins } = GENZSHOP_PROVIDER;
 const limits = { fast: 4096, balanced: 8192, deep: 16_384 } satisfies Record<StudyMode, number>;
@@ -70,6 +71,14 @@ export function streamGenzshop(
 			const replacement = await options.onPayload?.(payload, target);
 			const request = (replacement ?? payload) as Record<string, unknown>;
 			const prepared: Record<string, unknown> = { ...request, model: model.id, max_tokens: Math.min(maxTokens, bounded(request.max_tokens)) };
+			if (Array.isArray(request.system)) {
+				prepared.system = request.system.flatMap((block) => {
+					if (block?.type !== "text" || typeof block.text !== "string" || !block.cache_control) return [block];
+					const boundary = block.text.lastIndexOf(DYNAMIC_GUIDANCE_BOUNDARY);
+					if (boundary <= 0) return [block];
+					return [{ ...block, text: block.text.slice(0, boundary) }, { type: "text", text: block.text.slice(boundary) }];
+				});
+			}
 			delete prepared.thinking;
 			delete prepared.output_config;
 			if (effort === "low" || effort === "medium" || effort === "high") {

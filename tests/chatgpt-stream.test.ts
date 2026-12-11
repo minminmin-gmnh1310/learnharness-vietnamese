@@ -10,6 +10,10 @@ import { piModels, piEngineForSpec } from "../src/agent/models.ts";
 import { chatGPTAbortController, chatGPTModels, refreshChatGPTModels } from "../src/agent/chatgpt-bridge.ts";
 import { CHATGPT_IMAGE_BYTE_BUDGET, chatGPTHistory, chatGPTPayload, chatGPTStreamError, trimChatGPTImagesToBudget } from "../src/agent/chatgpt-stream.ts";
 import { refreshConnectionCatalog } from "../src/server/model-catalog.ts";
+import { readHistory, oldExcerpt, recentExcerpt } from "./fixtures/stale-read.ts";
+import { toLlmMessages } from "../src/core/native-messages.ts";
+import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
+import { DYNAMIC_GUIDANCE_BOUNDARY } from "../src/agent/prompt-prefix.ts";
 
 const originalSend = Object.getOwnPropertyDescriptor(process, "send");
 const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -55,6 +59,33 @@ after(() => {
 const usage = { input_tokens: 10, output_tokens: 4, total_tokens: 14, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } };
 const complete = (output: unknown[] = []) => ({ type: "response.completed", response: { id: "resp_scratch", status: "completed", output, usage } });
 const context = () => normalizeContext({ systemPrompt: "Scratch teacher instructions", messages: [{ role: "user", content: [{ type: "text", text: "Scratch learning material" }, { type: "image", data: "c2NyYXRjaA==", mimeType: "image/png" }], timestamp: 1 }], tools: [{ name: "scratch_tool", description: "Scratch local tool", parameters: Type.Object({ value: Type.String() }) }] });
+
+test("ChatGPT reuses the role prefix, tool order and cache key across changed guidance and pairs pruned reads", async () => {
+	const engine = piEngineForSpec({ provider: "chatgpt", id: model.id }, false);
+	const history = readHistory();
+	const bodies = [];
+	responseEvents = [complete()];
+	for (const subjectMemory of ["Snapshot one", "Snapshot two"]) {
+		const agent = createTeacherAgent(undefined, { engine, chatId: "cache-session", subjectMemory });
+		const ctx = normalizeContext({ systemPrompt: agent.state.systemPrompt, tools: agent.state.tools, messages: toLlmMessages(history) });
+		await engine.streamFn(engine.model, ctx, { sessionId: "cache-session" }).result();
+		bodies.push(requests.at(-1)!.body);
+	}
+	const [first, second] = bodies;
+	for (const body of bodies) {
+		assert.equal(body!.prompt_cache_key, "cache-session");
+		const oldCall = body!.input.find((item: any) => item.type === "function_call" && item.call_id === "toolu_old");
+		const old = body!.input.find((item: any) => item.type === "function_call_output" && item.call_id === "toolu_old");
+		assert.ok(oldCall && old);
+		assert.match(JSON.stringify(old), /12-21/);
+		assert.ok(!JSON.stringify(old).includes(oldExcerpt));
+		assert.ok(JSON.stringify(body!.input.find((item: any) => item.call_id === "toolu_recent" && item.type === "function_call_output")).includes(recentExcerpt));
+	}
+	assert.deepEqual(first!.tools, second!.tools);
+	assert.equal(first!.input[0].content.split(DYNAMIC_GUIDANCE_BOUNDARY)[0], second!.input[0].content.split(DYNAMIC_GUIDANCE_BOUNDARY)[0]);
+	assert.notEqual(first!.input[0].content, second!.input[0].content);
+	assert.ok(JSON.stringify(history).includes(oldExcerpt));
+});
 
 test("catalog intersects supported capabilities, without inventing model limits", () => {
 	assert.equal(chatGPTModels().length, 1);

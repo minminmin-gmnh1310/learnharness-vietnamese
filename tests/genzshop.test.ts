@@ -12,6 +12,9 @@ import { genzshopVisibleContent } from "../src/core/genzshop-output.ts";
 import { collectSessionNotebookNotes, extractNotebookNotes } from "../src/core/notebook-notes.ts";
 import { projectView } from "../src/core/view.ts";
 import { commentary, internalPlanning, teachingProse } from "./fixtures/genzshop-commentary.ts";
+import { readHistory, oldExcerpt, recentExcerpt } from "./fixtures/stale-read.ts";
+import { toLlmMessages } from "../src/core/native-messages.ts";
+import { DYNAMIC_GUIDANCE_BOUNDARY } from "../src/agent/prompt-prefix.ts";
 
 const root = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "lh-genzshop-"));
 process.env.LH_DATA_DIR = path.join(root.path, "data");
@@ -88,6 +91,40 @@ function events(model: string, blocks: AssistantMessage["content"], stopReason =
 		headers: { "Content-Type": "text/event-stream" },
 	});
 }
+
+test("GenZ Shop caches the static system block and preserves paired reads", async () => {
+	process.env.GENZSHOP_API_KEY = key;
+	const engine = piEngineForSpec({ provider, id: models[0]! }, false);
+	const history = readHistory();
+	const system: Array<Array<{ text: string; cache_control?: { type: string } }>> = [];
+	for (const memory of ["old memory", "updated memory"]) {
+		const result = await engine.streamFn(engine.model, normalizeContext({
+			systemPrompt: "Static instructions" + DYNAMIC_GUIDANCE_BOUNDARY + memory, messages: toLlmMessages(history),
+		}), {
+			sessionId: "same-session", cacheRetention: "short",
+			fetch: async (_url, init) => {
+				const body = JSON.parse(String(init?.body));
+				system.push(body.system);
+				const blocks = body.messages.flatMap((message: any) => message.content);
+				assert.ok(blocks.some((block: any) => block.type === "tool_use" && block.id === "toolu_old"));
+				const old = blocks.find((block: any) => block.type === "tool_result" && block.tool_use_id === "toolu_old");
+				assert.ok(old);
+				assert.match(JSON.stringify(old), /12-21/);
+				assert.ok(!JSON.stringify(old).includes(oldExcerpt));
+				assert.ok(JSON.stringify(blocks.find((block: any) => block.tool_use_id === "toolu_recent")).includes(recentExcerpt));
+				return events(engine.model.id, [publicText], "end_turn");
+			},
+		}).result();
+		assert.equal(result.stopReason, "stop", result.errorMessage);
+	}
+	assert.equal(system.length, 2);
+	const [first, second] = system;
+	assert.ok(first?.[0] && first[1] && second?.[0] && second[1]);
+	assert.deepEqual(first[0], second[0]);
+	assert.equal(first[0].cache_control?.type, "ephemeral");
+	assert.notEqual(first[1].text, second[1].text);
+	assert.ok(JSON.stringify(history).includes(oldExcerpt));
+});
 
 test("GenZ Shop streams Anthropic tool calls and thinking over HTTPS with exact IDs and bounded study budgets", async () => {
 	process.env.GENZSHOP_API_KEY = key;

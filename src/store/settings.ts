@@ -28,6 +28,7 @@ import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
+import { DEFAULT_COMPACTION_THRESHOLD_TOKENS } from "../core/compaction-threshold.ts";
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
 
@@ -116,9 +117,13 @@ export function readSettingsSnapshot(): { settings: UserSettings | null; dictati
 		// malformed policy that would silently restore unrestricted reads.
 		record.agent = { ...record.agent, fileAccess: { restricted: true, folders: [] } };
 	}
-	// Version chain (empty today): a future v2 migration slots in here —
-	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
-	// versions pass through untouched (the sanitizer preserved unknowns).
+	// Upgrade the previous 100k preset lazily. Reading Settings never
+	// writes, and an explicit 100k choice made in v2 remains valid.
+	const version = (parsed as { version?: unknown }).version;
+	if (version === undefined || version === 1) {
+		if (record.compaction?.thresholdTokens === 100_000) record.compaction.thresholdTokens = DEFAULT_COMPACTION_THRESHOLD_TOKENS;
+		record.version = 2;
+	}
 	return { settings: record, dictationRoutingValid: dictationRoutingValid(parsed) };
 }
 

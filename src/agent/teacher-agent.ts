@@ -37,6 +37,7 @@ import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { DYNAMIC_GUIDANCE_BOUNDARY } from "./prompt-prefix.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
@@ -106,23 +107,26 @@ export function composeInstructions(
 	pedagogy?: PracticePedagogyState,
 	subjectMemory?: string,
 ): string {
-	const segments = effectivePromptSegments(kind, switches ?? {});
-	return [...segments.map((s) => (s.enabled ? s.overrideText! : s.sourceText)), studyModeSegment(kind, studyMode),
-		pedagogySegment(kind, studyMode), subjectPromptSegment(subject), subjectMemorySegment(kind, subjectMemory),
-		...(kind === "practice" ? [mistakePracticeSegment(mistakes), practiceHistorySegment(pedagogy)] : [])]
-		.map((t) => t.trim())
-		.filter(Boolean)
-		.join("\n\n---\n\n");
+	return joinInstructions([
+		staticInstructions(kind, switches), studyModeSegment(kind, studyMode), pedagogySegment(kind, studyMode),
+		subjectPromptSegment(subject), subjectMemorySegment(kind, subjectMemory),
+		...(kind === "practice" ? [mistakePracticeSegment(mistakes), practiceHistorySegment(pedagogy)] : []),
+	]);
 }
 
-// The switch-free source composition, cached per kind (module-load once).
-// With promptSwitches provided, baseAgentOptions composes FRESH per turn —
-// an override file written while its switch is ON must flip the next
-// turn's composition; the cache serves only the switches-less path.
-const composedInstructions: Record<AgentKind, string> = {
-	prober: composeInstructions("prober"),
-	teacher: composeInstructions("teacher"),
-	practice: composeInstructions("practice"),
+function joinInstructions(parts: readonly (string | false | undefined)[]): string {
+	return parts.flatMap((part) => part && part.trim() ? [part.trim()] : []).join("\n\n---\n\n");
+}
+
+function staticInstructions(kind: AgentKind, switches?: Record<string, boolean>): string {
+	return joinInstructions(effectivePromptSegments(kind, switches ?? {}).map(({ enabled, overrideText, sourceText }) =>
+		enabled ? overrideText! : sourceText));
+}
+
+const defaultInstructions: Record<AgentKind, string> = {
+	prober: staticInstructions("prober"),
+	teacher: staticInstructions("teacher"),
+	practice: staticInstructions("practice"),
 };
 
 // Money channel (wave 4): the chat-handler passes a per-turn collector;
@@ -346,10 +350,6 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
 	const studyMode = opts.studyMode ?? DEFAULT_STUDY_MODE;
-	const composedPrompt = opts.promptSwitches || studyMode !== DEFAULT_STUDY_MODE || opts.subject || opts.subjectMemory || opts.mistakes?.length || opts.practicePedagogy
-		? composeInstructions(kind, opts.promptSwitches, studyMode, opts.subject, opts.mistakes, opts.practicePedagogy, opts.subjectMemory)
-		: composedInstructions[kind]!;
-	const builtinPrompt = [composedPrompt, mastery, narrationGuard && SEND_TO_USER_DELIVERY_RULE].filter(Boolean).join("\n\n---\n\n");
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [
@@ -368,9 +368,19 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
-		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt;
+	const prefix = joinInstructions([
+		opts.promptSwitches ? staticInstructions(kind, opts.promptSwitches) : defaultInstructions[kind],
+		narrationGuard && SEND_TO_USER_DELIVERY_RULE, ...contributions?.instructions ?? [],
+	]);
+	const guidance = joinInstructions([
+		studyModeSegment(kind, studyMode), pedagogySegment(kind, studyMode), subjectPromptSegment(opts.subject),
+		subjectMemorySegment(kind, opts.subjectMemory),
+		...(kind === "practice" ? [mistakePracticeSegment(opts.mistakes), practiceHistorySegment(opts.practicePedagogy)] : []),
+		mastery,
+	]);
+	const systemPrompt = guidance ? prefix + DYNAMIC_GUIDANCE_BOUNDARY + guidance : prefix;
+	const requestTools = contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools]
+		: builtinTools;
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
@@ -383,7 +393,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
+			tools: requestTools.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
 			messages: opts.messages ?? [],
 		},
 		streamFn: guardEmptyLengthStream(engine.streamFn),

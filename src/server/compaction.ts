@@ -34,6 +34,7 @@ import {
 	buildCompactionPrompt,
 	compactionCutIndex,
 	COMPACTION_RESERVE_TOKENS,
+	DEFAULT_COMPACTION_THRESHOLD_TOKENS,
 	estimateContextTokens,
 	estimateTokens,
 	newCompactionMarker,
@@ -45,6 +46,7 @@ import {
 	type LhMessage,
 	type LhMarkerMessage,
 } from "../core/index.ts";
+import { activeProblemOccurrenceOf, pendingPluginQuestionOf, pendingQuestionOf } from "../core/native-messages.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { PiEngine } from "../agent/models.ts";
@@ -158,7 +160,7 @@ export async function awaitCompaction(chatId: string): Promise<void> {
 /** Resolve the effective trigger. Unknown window → the setting alone
  *  (honest: no fake window — the catalog-index precedent). */
 export function effectiveThresholdTokens(settingTokens: number | undefined, contextWindowTokens: number | undefined): number {
-	const setting = settingTokens ?? 150_000;
+	const setting = settingTokens ?? DEFAULT_COMPACTION_THRESHOLD_TOKENS;
 	if (contextWindowTokens === undefined) return setting;
 	return Math.min(setting, Math.max(contextWindowTokens - COMPACTION_RESERVE_TOKENS, 1));
 }
@@ -202,7 +204,11 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	const tokensBefore = projectedContextTokens(deps.projectMessages?.(record) ?? messages, deps.systemPromptTokens, model);
 	if (tokensBefore <= deps.thresholdTokens) return; // settled beneath while we waited
 
-	const cut = compactionCutIndex(messages, undefined, model);
+	let cut = compactionCutIndex(messages, undefined, model);
+	const anchors = new Set([pendingQuestionOf(messages)?.messageId, pendingPluginQuestionOf(messages)?.occurrence.messageId,
+		activeProblemOccurrenceOf(messages)?.messageId]);
+	const activeIndex = messages.findIndex(({ id }) => anchors.has(id));
+	if (activeIndex >= 0) cut = Math.min(cut, activeIndex);
 	if (cut <= 0 || cut >= messages.length) return; // no history can be dropped
 
 	// The previous compaction's kept boundary (chained compactions

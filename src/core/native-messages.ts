@@ -48,6 +48,7 @@ import {
 } from "./contracts/chat.ts";
 import { compactAnswerForModel, type QuestionAnswerData } from "./question-core.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
+import { staleReadResults } from "./read-history.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 import { expandCitationsForModel } from "./citations.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, type PluginQuestionAnnotationRead, type PluginQuestionOccurrence, type PluginQuestionOccurrenceMap, type PluginQuestionSnapshot } from "./plugin-questions.ts";
@@ -690,6 +691,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 	const out: Message[] = [];
 	if (leading) out.push(leading);
 	if (head) out.push(head);
+	const staleReads = staleReadResults(lhMessages, start, recentLearnerHistoryStart(lhMessages, start));
 	for (let i = leading ? Math.max(start, 1) : start; i < messages.length; i++) {
 		const m = messages[i]!;
 		const role = (m as { role?: string }).role;
@@ -718,7 +720,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 		const { id: _id, agentRoute: _agentRoute, cliContextWindow: _cliContextWindow, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
 		// Learner citations are links in the record; the wire carries them
 		// expanded (core/citations.ts) — the one model-facing rewrite.
-		out.push(role === "user" ? expandUserCitations(native as UserMessage) : (native as Message));
+		out.push(staleReads.get(i) ?? (role === "user" ? expandUserCitations(native as UserMessage) : (native as Message)));
 		// Repair unanswered calls from completed generations, not calls in
 		// failed generations. Pi filters error/aborted assistants itself;
 		// adding results for their unexecuted calls would leave orphans.
@@ -982,6 +984,26 @@ export function endsInQuestionRecovery(record: readonly LhMessage[]): boolean {
 export type RequestCause = "foreground" | "background";
 export type ReconstructedCause = RequestCause | "ambiguous";
 export type NativeInputCause = "learner" | "automatic" | "neutral" | "unrecognizable";
+
+/** Keep two learner exchanges, including any question call the first
+ * retained answer refers to and all intermediate tool requests. */
+export function recentLearnerHistoryStart(messages: readonly LhMessage[], floor = 0): number {
+	let count = 0;
+	for (let i = messages.length - 1; i >= floor; i--) {
+		const message = messages[i]!;
+		if (message.role === "assistant") continue;
+		if (nativeInputCause(message, messages.slice(0, i)) !== "learner" || ++count !== 2) continue;
+		if (message.role === "toolResult") {
+			for (let j = i - 1; j >= floor; j--) {
+				const before = messages[j]!;
+				if (before.role === "assistant" && before.content.some((block) => block.type === "toolCall" && block.id === message.toolCallId)) return j;
+			}
+			return floor;
+		}
+		return i;
+	}
+	return floor;
+}
 /** Native causes only: flattened user roles, IDs' prefixes and prose confer no permission. */
 export function nativeInputCause(message: AgentMessage, history: readonly AgentMessage[]): NativeInputCause {
 	if (message.role === "user") return "learner";

@@ -106,6 +106,16 @@ describe("the settings store", () => {
 		assert.equal(resolveSettings(readSettings()).compaction.includeReasoning, false);
 	});
 
+	it("reads the legacy 100k setting as 42k without writing, and honors v2 and other overrides", () => {
+		assert.equal(resolveSettings(null).compaction.thresholdTokens, 42_000);
+		for (const [version, saved, expected] of [[1, 100_000, 42_000], [1, 75_000, 75_000], [2, 100_000, 100_000]]) {
+			const bytes = JSON.stringify({ version, compaction: { thresholdTokens: saved, includeReasoning: true } });
+			fs.writeFileSync(SETTINGS_FILE, bytes);
+			assert.deepEqual(readSettings()?.compaction, { thresholdTokens: expected, includeReasoning: true });
+			assert.equal(fs.readFileSync(SETTINGS_FILE, "utf8"), bytes);
+		}
+	});
+
 	it("a chat section on disk is IGNORED — the field died with per-session models (owner, 2026-09-28)", () => {
 		fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
 		// A fossil `chat` section (the old default-settings record) must not

@@ -30,6 +30,7 @@
 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { CacheRetention } from "@earendil-works/pi-ai";
+import { DEFAULT_COMPACTION_THRESHOLD_TOKENS } from "./compaction-threshold.ts";
 import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
 import { backupSettings as normalizeBackupSettings, type BackupSettings } from "./backup-settings.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
@@ -43,7 +44,7 @@ import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
-export const CURRENT_SETTINGS_VERSION = 1;
+export const CURRENT_SETTINGS_VERSION = 2;
 
 /** The background-agent roles whose models the Agent settings expose.
  *  The conversation pair (prober/teacher) stays out — chat-controlled via
@@ -627,7 +628,7 @@ export interface GraphSettings {
  * (owner ruling: on big models the setting rules; on small ones the
  * window rules before the provider overflows).
  *
- * FACTORY DEFAULT 150_000 (owner ruling).
+ * Factory default 42,000 tokens.
  *
  * FLOOR 32_000 (implementer's call, the chunk-budget discipline): below
  * the kept tail (20k) + a summary the chat would re-compact every turn —
@@ -718,7 +719,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		) as Record<DisclosureKind, boolean>,
 	},
 	graph: { enabled: true, rendering: true, autoExtractEnabled: true, extractionChunkTokens: 4096, extractionLanguage: "vi", notesExtractionConcurrency: 3 },
-	compaction: { thresholdTokens: 150_000, includeReasoning: false },
+	compaction: { thresholdTokens: DEFAULT_COMPACTION_THRESHOLD_TOKENS, includeReasoning: false },
 };
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens

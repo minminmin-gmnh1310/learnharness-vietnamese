@@ -33,6 +33,7 @@ const {
 } = await import("../src/server/compaction.ts");
 import type { CompactionDeps } from "../src/server/compaction.ts";
 import { createFauxCore, fauxAssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
+import { oldExcerpt, readHistory } from "./fixtures/stale-read.ts";
 const { subscribe } = await import("../src/core/events.ts");
 const { activeCompactionOf, newCompactionMarker, newUserMessage, measuredContextTokens, toLlmMessages, COMPACTED_HISTORY_HEADER, activeProblemOf, buildSubagentSteer, danglingQuestionOf, dismissedAnswer, endsInDismissal, newMessageId } = await import("../src/core/index.ts");
 const dismissRoute = await import("../app/api/chats/[id]/dismiss/route.ts");
@@ -80,6 +81,41 @@ const depsOf = (chatId: string, thresholdTokens: number): CompactionDeps => ({
 // ── the laws ────────────────────────────────────────────────────────────────
 
 describe("the compaction service", () => {
+	it("prunes only the outbound copy of stored read results", () => {
+		const chat = chatStore.createChat("Read replay with saved history");
+		const history = readHistory();
+		chatStore.saveMessages(chat.id, history);
+		const file = path.join(TMP_DATA, "chats", `${chat.id}.json`);
+		const bytes = fs.readFileSync(file, "utf8");
+		const saved = chatStore.getChat(chat.id)!.messages;
+		const outbound = toLlmMessages(saved);
+		assert.ok(!JSON.stringify(outbound).includes(oldExcerpt));
+		assert.ok(bytes.includes(oldExcerpt));
+		assert.deepEqual(saved, history);
+		assert.equal(fs.readFileSync(file, "utf8"), bytes);
+	});
+
+	it("compacts around 42k and retains the live question and verbatim recent transcript", async () => {
+		const chat = chatStore.createChat("Compaction 42k");
+		const quiz = { ...fauxAssistantMessage([
+			{ type: "toolCall", id: "live-check", name: "explain", arguments: { question: "Vì sao?", nodeId: "concept" } },
+		], { stopReason: "toolUse" }), id: "latest-check" } satisfies LhMessage;
+		const prior = [big("Approved scope", 101), newUserMessage("Recent question")];
+		chatStore.saveMessages(chat.id, prior);
+		const deps = depsOf(chat.id, effectiveThresholdTokens(undefined, 200_000));
+		await ensureCompacted(deps, chat.id);
+		assert.equal(activeCompactionOf(chatStore.getChat(chat.id)!.messages), null);
+		const messages = [prior[0]!, big("Older explanation", 85), prior[1]!, quiz];
+		chatStore.saveMessages(chat.id, messages);
+		const size = projectedContextTokens(messages, deps.systemPromptTokens);
+		assert.ok(size > 42_000 && size < 100_000);
+		await ensureCompacted(deps, chat.id);
+		const after = chatStore.getChat(chat.id)!;
+		assert.ok(activeCompactionOf(after.messages));
+		assert.deepEqual(after.messages.slice(0, messages.length), messages);
+		assert.match(JSON.stringify(toLlmMessages(after.messages)), /Recent question[\s\S]*live-check/);
+	});
+
 	it("compares identical pre-compaction snapshots with reasoning accounting off and on", async (t) => {
 		// A controlled comparison, not a claim about actual provider input tokens.
 		// Both modes compact; the snapshot, model, threshold and summary are fixed.
@@ -626,8 +662,8 @@ describe("the compaction service", () => {
 	it("effectiveThresholdTokens: the setting rules big windows; the window rule binds small ones", () => {
 		assert.equal(effectiveThresholdTokens(150_000, 200_000), 150_000);
 		assert.equal(effectiveThresholdTokens(150_000, 100_000), 100_000 - 16_384);
-		assert.equal(effectiveThresholdTokens(undefined, 200_000), 150_000);
-		assert.equal(effectiveThresholdTokens(undefined, undefined), 150_000);
+		assert.equal(effectiveThresholdTokens(undefined, 200_000), 42_000);
+		assert.equal(effectiveThresholdTokens(undefined, undefined), 42_000);
 	});
 
 	it("kickCompaction: fire-and-forget, registry-set, over-threshold only", async () => {
