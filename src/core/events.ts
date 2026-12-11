@@ -21,6 +21,7 @@ export interface ServerEvents {
 	"activity-changed": Record<string, never>;
 	/** The session list changed (create, delete, title). */
 	"chats-changed": Record<string, never>;
+	"chat-title-changed": { chatId: string; title: string };
 	/** An entry was added, moved between statuses, or deleted. */
 	"mistakes-changed": Record<string, never>;
 	/** Source inventory, display names, or organizational folders changed. */
@@ -56,6 +57,7 @@ export const SERVER_EVENT_TYPES = [
 	"jobs-changed",
 	"activity-changed",
 	"chats-changed",
+	"chat-title-changed",
 	"mistakes-changed",
 	"sources-changed",
 	"subscriptions-changed",

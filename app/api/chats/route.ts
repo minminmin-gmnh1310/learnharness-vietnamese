@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine, isStudyMode, resolveStudyMode } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, resolveMistakeDrill, resolveSubjectAssignment, stores, titleFromPrompt } from "@/src/server";
+import { compactionInFlight, createChat, createGraphSession, isTurnRunning, listChats, readSettingsRecord, resolveMistakeDrill, resolveSubjectAssignment, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -21,10 +21,17 @@ export async function GET() {
 
 export async function POST(req: Request) {
 	const body = ((await req.json().catch(() => null)) ?? {}) as {
-		title?: unknown; kind?: unknown; graphContext?: unknown; studyMode?: unknown; subjectId?: unknown; mistakeIds?: unknown; interleave?: unknown;
+		title?: unknown; kind?: unknown; graphContext?: unknown; studyMode?: unknown; subjectId?: unknown; mistakeIds?: unknown; interleave?: unknown; graphNodeId?: unknown;
 	};
 	if (body.studyMode !== undefined && !isStudyMode(body.studyMode)) {
 		return Response.json({ error: "studyMode must be fast, balanced, or deep" }, { status: 400 });
+	}
+	if (body.graphNodeId !== undefined) {
+		if (typeof body.graphNodeId !== "string" || (body.kind !== "teach" && body.kind !== "practice")) {
+			return Response.json({ error: "Yêu cầu mở phiên từ Graph không hợp lệ." }, { status: 400 });
+		}
+		const chat = createGraphSession(body.graphNodeId, body.kind, body.studyMode);
+		return chat ? Response.json(chat) : Response.json({ error: "Không tìm thấy mệnh đề." }, { status: 404 });
 	}
 	const assignment = resolveSubjectAssignment(body.subjectId);
 	if (!assignment.ok) return Response.json({ error: assignment.error }, { status: assignment.status });
@@ -45,7 +52,7 @@ export async function POST(req: Request) {
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, {
 		studyMode: body.studyMode ?? (drill.ids && subject ? "fast" : subject?.defaultStudyMode) ?? resolveStudyMode(record?.general),
 		...(typeof body.interleave === "boolean" ? { interleave: body.interleave } : {}),
-	}, subject?.id ?? null, drill.ids);
+	}, subject?.id ?? null, drill.ids, { titleSource: "pending" });
 	// The session's map context (owner, 2026-10-04): the picked
 	// propositions ride the CREATION — message[0] is a graph-context
 	// marker (a separate custom message BEFORE the learner's first user

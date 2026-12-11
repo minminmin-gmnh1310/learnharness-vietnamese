@@ -768,6 +768,10 @@ export function Chat({
 		return () => window.removeEventListener("lh:chat-renamed", onRenamed);
 	}, [chatId]);
 
+	useServerEvent("chat-title-changed", (event) => {
+		if (event.chatId === chatId) setTitleText(event.title);
+	});
+
 	// The Esc chain's last link: abort the turn. The background runner
 	// decoupled turns from views, so the abort is ALWAYS the remote kill
 	// (POST /api/activity/abort — any in-flight turn dies server-side, our

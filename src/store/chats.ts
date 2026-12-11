@@ -113,14 +113,16 @@ function chatFile(id: string): string {
  *  phase, busy, pendingQuestion) is already announced by turn-started /
  *  turn-settled, which the sidebar refetches on. Silence here is law,
  *  not oversight. */
-function createChat(title: string, kind?: "practice", settings?: ChatSettings, subjectId: string | null = null, mistakeIds?: readonly string[]): ChatRecord {
+function createChat(title: string, kind?: "practice", settings?: ChatSettings, subjectId: string | null = null, mistakeIds?: readonly string[],
+	initial?: { titleSource: ChatRecord["titleSource"]; messages?: LhMessage[] }): ChatRecord {
 	const now = new Date().toISOString();
 	const record: ChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
 		title: title.trim() || "Untitled session",
 		createdAt: now,
 		updatedAt: now,
-		messages: [],
+		messages: initial?.messages ?? [],
+		...(initial?.titleSource ? { titleSource: initial.titleSource } : {}),
 		subjectId,
 		...(kind === "practice" && mistakeIds?.length ? { mistakeIds: [...mistakeIds] } : {}),
 		...(settings === undefined ? {} : { settings }),
@@ -299,9 +301,27 @@ function renameChat(id: string, title: string): ChatRecord {
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.title = title.trim() || "Untitled session";
+	record.titleSource = "manual";
 	writeChat(record);
 	emit("chats-changed", {});
+	emit("chat-title-changed", { chatId: id, title: record.title });
 	return record;
+}
+
+function claimAutoTitle(id: string): boolean {
+	const record = getChat(id);
+	if (record?.titleSource !== "pending") return false;
+	writeChat({ ...record, titleSource: "attempted" });
+	return true;
+}
+
+function saveAutoTitle(id: string, title: string): boolean {
+	const record = getChat(id);
+	if (record?.titleSource !== "attempted") return false;
+	writeChat({ ...record, title, titleSource: "auto" });
+	emit("chats-changed", {});
+	emit("chat-title-changed", { chatId: id, title });
+	return true;
 }
 
 /** Delete the session record file entirely (session-deletion wave 6,
@@ -365,11 +385,15 @@ export const chatStore = {
 	saveSettings,
 	unassignSubject,
 	renameChat,
+	claimAutoTitle,
+	saveAutoTitle,
 	deleteChat,
 	appendTurnUsage,
 	appendExtractionUsage,
 	updateSideChats,
 } satisfies ChatStore & {
+	claimAutoTitle: typeof claimAutoTitle;
+	saveAutoTitle: typeof saveAutoTitle;
 	listTrash: typeof listTrash;
 	trashChat: typeof trashChat;
 	restoreTrashedChat: typeof restoreTrashedChat;

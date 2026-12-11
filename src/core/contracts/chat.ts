@@ -17,6 +17,7 @@ import type { EmissionStats } from "./graph.ts";
  * Practice uses the adaptive-practice agent without teaching extraction or
  * graph writes. Reading an absent kind does not require a record migration. */
 export type ChatKind = "teach" | "practice";
+export type ChatTitleSource = "pending" | "attempted" | "auto" | "manual" | "graph";
 
 /** One persisted native session under data/chats/<id>.json. Messages retain
  * native agent history; transcript rendering groups them into a separate view.
@@ -24,6 +25,7 @@ export type ChatKind = "teach" | "practice";
 export interface ChatRecord {
 	id: string;
 	title: string;
+	titleSource?: ChatTitleSource;
 	createdAt: string;
 	updatedAt: string;
 	messages: LhMessage[];

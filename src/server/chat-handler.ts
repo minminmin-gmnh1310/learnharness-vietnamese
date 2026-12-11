@@ -15,6 +15,7 @@ import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import { graphSubjectResolver, subjectGraphSourceIds } from "./subject-graph-sources.ts";
+import { autoTitleSession } from "./auto-title.ts";
 import { analyzeMistakes } from "../agent/subagents/mistakes.ts";
 import { createMistakeScanner, practiceMistakes } from "./mistakes.ts";
 import { practicePedagogyState } from "../core/practice-pedagogy.ts";
@@ -956,6 +957,9 @@ export async function handleChatInput(
 				// merely because a local/provider refusal settled the running turn.
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted, agentRoute);
+				if (process.env.NODE_ENV !== "test" && !isAborted && record.titleSource === "pending") {
+					queueMicrotask(() => void autoTitleSession(chatId, () => resolveCompactionEngine(record)));
+				}
 				if (!isAborted && !callPurpose.background && (record.kind === "practice" || ["answer", "retry", "continue"].includes(input.type))
 					&& stamped.some((message) => message.role === "assistant"
 					&& message.stopReason !== "error" && message.stopReason !== "aborted")) {

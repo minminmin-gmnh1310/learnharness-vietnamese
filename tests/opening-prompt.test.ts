@@ -70,6 +70,16 @@ describe("opening message storage", () => {
 });
 
 describe("new-session create and handover", () => {
+	it("navigates to the created Graph chat and hands off its structured opening", async () => {
+		const starter = new SessionStarter();
+		const openingPrompt = "Mình muốn học sâu phần “Bayes”.\n\nMệnh đề: Xác suất có điều kiện.";
+		const fixtureFetch = (async (_url, init) => {
+			assert.deepEqual(JSON.parse(String(init?.body)), { title: "", kind: "teach", graphNodeId: "bayes", studyMode: "fast" });
+			return Response.json({ id: "graph-chat", title: "Học sâu: Bayes", openingPrompt });
+		}) as typeof fetch;
+		assert.equal(await starter.start({ title: "", kind: "teach", graphNodeId: "bayes", studyMode: "fast" }, fixtureFetch), "/chat/graph-chat");
+		assert.equal(readOpeningPrompt("graph-chat"), openingPrompt);
+	});
 	function createFetch() {
 		const bodies: unknown[] = [];
 		const fetchLike = (async (_url, init) => {

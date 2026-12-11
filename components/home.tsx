@@ -18,7 +18,7 @@ import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
-import { SessionStarter } from "@/components/start-session";
+import { SessionStarter, type SessionCreation } from "@/components/start-session";
 import { StudyModeSegments } from "@/components/study-mode-control";
 import { SubjectSelect, useNewSessionSubject } from "@/components/subject-controls";
 import { useSubjects } from "@/components/subject-snapshot";
@@ -136,9 +136,17 @@ export function Home({
 		// The recorder displays its error; do not start a session with a partial draft.
 		void dictation.finish().then(() => begin(), () => {});
 	};
-	const begin = async () => {
+	const begin = () => {
 		const t = topicRef.current.trim();
-		if (!t || startingRef.current) return;
+		if (!t) return;
+		return launch({
+			title: t, studyMode, subjectId,
+			...(mode === "practice" ? { kind: "practice" } : {}),
+			...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
+		});
+	};
+	const launch = async (creation: SessionCreation) => {
+		if (startingRef.current) return;
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
 		if (!configured) {
@@ -156,7 +164,7 @@ export function Home({
 			setSetupOpen(true);
 			return;
 		}
-		const strong = newSessionModel(catalog, mode === "practice", studyMode);
+		const strong = newSessionModel(catalog, creation.kind === "practice", creation.studyMode);
 		if (catalog && (!strong || selectedModelUnavailable(catalog, `${strong.provider}:${strong.id}`))) {
 			openModelPicker();
 			return; // Preserve the draft and never create an orphan session.
@@ -170,13 +178,7 @@ export function Home({
 			// graph-context marker as message[0] (a separate custom message
 			// before the learner's first user message, propositions + the
 			// chains among them); the prompt stays the learner's own words.
-			const target = await starterRef.current.start({
-				title: t,
-				studyMode,
-				subjectId,
-				...(mode === "practice" ? { kind: "practice" } : {}),
-				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(strong));
+			const target = await starterRef.current.start(creation, fetch, JSON.stringify(strong));
 			router.push(target);
 		} catch {
 			startingRef.current = false;
@@ -209,6 +211,8 @@ export function Home({
 			<main className="absolute inset-0">
 				{rendering ? (
 					<HomeGraph
+						startNodeSession={(graphNodeId, kind) => launch({ graphNodeId, kind, studyMode, title: "" })}
+						startingSession={busy}
 						folderFilterSlot={folderFilterSlot}
 						chainSelectOpen={chainSelectOpen}
 						practiceSelection={pickedIds}

@@ -90,6 +90,7 @@ import { DeleteNodeDialog } from "@/components/delete-node-dialog.tsx";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Hint } from "@/components/ui/hint";
+import { Button } from "@/components/ui/button";
 import {
 	ARROW_LENGTH_LADDER,
 	CHARGE_RANGE,
@@ -959,7 +960,7 @@ export function observeNodeCardPosition(card: HTMLDivElement, container: HTMLDiv
 			top = Math.max(anchor.y - gap - height, margin);
 		}
 		card.style.left = `${left}px`;
-		card.style.top = `${top}px`;
+		card.style.top = `${Math.max(margin, Math.min(top, container.clientHeight - height - margin))}px`;
 		card.style.visibility = "visible";
 	};
 	place();
@@ -971,13 +972,47 @@ export function observeNodeCardPosition(card: HTMLDivElement, container: HTMLDiv
 
 const fallbackPositions = new WeakMap<GraphSnapshot["nodes"], Map<string, { x: number; y: number }>>();
 
+export function GraphNodeActions({ subject, disabled, onStart }: {
+	subject?: string | null;
+	disabled: boolean;
+	onStart: (kind: "teach" | "practice") => Promise<void>;
+}) {
+	const starting = useRef(false);
+	const [action, setAction] = useState<"teach" | "practice" | null>(null);
+	const start = async (kind: "teach" | "practice") => {
+		if (disabled || starting.current) return;
+		starting.current = true;
+		setAction(kind);
+		try { await onStart(kind); }
+		finally {
+			starting.current = false;
+			setAction(null);
+		}
+	};
+	return <>
+		{subject && <p className="mt-2 truncate text-xs text-muted-foreground" title={subject}>Môn học: {subject}</p>}
+		<div className="mt-3 flex flex-wrap gap-2">
+			<Button type="button" size="sm" disabled={disabled || action !== null} aria-busy={action === "teach"} onClick={() => void start("teach")}>
+				{action === "teach" ? "Đang mở…" : "Học sâu phần này"}
+			</Button>
+			<Button type="button" size="sm" variant="outline" disabled={disabled || action !== null} aria-busy={action === "practice"} onClick={() => void start("practice")}>
+				{action === "practice" ? "Đang mở…" : "Luyện tập"}
+			</Button>
+		</div>
+	</>;
+}
+
 export function GraphView({
 	chainSelectOpen = false,
 	practiceSelection,
 	onPracticeSelectionChange,
 	onChainSelectClose,
 	folderFilterSlot,
+	startNodeSession,
+	startingSession = false,
 }: {
+	startNodeSession?: (nodeId: string, kind: "teach" | "practice") => Promise<void>;
+	startingSession?: boolean;
 	/** Where the folder filter control portals: the home header's top-left
 	 *  chrome, after the sidebar toggle. Absent → no folder filter control. */
 	folderFilterSlot?: HTMLElement | null;
@@ -1706,9 +1741,14 @@ export function GraphView({
 					// lh-no-drag: the card is placed anywhere on the canvas —
 					// when it lands in the top strip it must stay interactive
 					// over home.tsx's drag surface (2026-09-17).
-					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
+					className="lh-no-drag absolute z-10 max-h-[calc(100%-1rem)] w-80 max-w-[calc(100%-1rem)] overflow-auto rounded-xl border bg-card p-4 text-left shadow-lg"
 				>
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
+					{!chainSelectOpen && startNodeSession && snapshot?.propositions.some(({ id }) => id === selected.node.id) && (
+						<GraphNodeActions disabled={startingSession}
+							subject={snapshot.clusters.find(({ id, members }) => id.startsWith("subject:") && members.includes(selected.node.id))?.label}
+							onStart={(kind) => startNodeSession(selected.node.id, kind)} />
+					)}
 					{selected.sourceIds.length > 0 ? (
 						<div className="mt-3 flex flex-col gap-1">
 							<div className="text-xs text-muted-foreground">Sessions</div>

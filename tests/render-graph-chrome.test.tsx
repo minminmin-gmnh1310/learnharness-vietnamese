@@ -8,7 +8,7 @@
  * (effects never fire), so these pins exercise the component directly.
  */
 
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
@@ -16,9 +16,33 @@ import { describe, it } from "node:test";
 import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
-import { GraphChromeRow, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
+import { GraphChromeRow, GraphNodeActions, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
 import { ServerEventsProvider } from "../components/server-events.tsx";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+
+it("shows the owning Subject and admits only one start while Graph actions are busy", async () => {
+	let finish!: () => void;
+	const wait = new Promise<void>(resolve => { finish = resolve; });
+	const calls: string[] = [];
+	const fixture = await mountPluginChrome({ activate() {} }, <GraphNodeActions subject="Xác suất" disabled={false}
+		onStart={async (kind) => { calls.push(kind); await wait; }} />);
+	try {
+		const [teach, practice] = [...fixture.document.querySelectorAll<HTMLButtonElement>("button")];
+		assert.match(fixture.document.body.textContent ?? "", /Môn học: Xác suất/);
+		assert.equal(teach?.textContent, "Học sâu phần này");
+		assert.equal(practice?.textContent, "Luyện tập");
+		await act(async () => { teach!.click(); teach!.click(); practice!.click(); });
+		assert.deepEqual(calls, ["teach"]);
+		assert.ok(teach!.disabled && practice!.disabled);
+		await act(async () => { finish(); });
+		await fixture.click(practice!);
+		assert.deepEqual(calls, ["teach", "practice"]);
+	} finally {
+		finish();
+		await fixture.close();
+	}
+});
 
 /** Ref doubles — the SSR harness never attaches them. */
 const ref = { current: null };
