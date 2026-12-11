@@ -100,13 +100,11 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 }
 
 // 2d) External-module links (#897): Next links each externalized server
-// package into .next/node_modules/<name>-<hash>,
-// a symlink to the traced package. The Windows installer copies that link as
-// a plain directory, so the package then finds its dependencies only by
-// walking up to standalone/node_modules. That works when the target is a
-// top-level package there. A nested target (0.7.0: shiki under
-// @streamdown/code/node_modules) loses its sibling dependencies. The server
-// 500s on Windows while every symlink-preserving smoke passes.
+// package into .next/node_modules/<name>-<hash>. On Windows, Turbopack can
+// use an absolute junction. Electron Builder preserves it in win-unpacked,
+// so it stops resolving when the build tree is removed. Materialize a real
+// directory at each alias before packaging. The target must be a top-level
+// traced package so its dependencies still resolve from standalone/node_modules.
 const externalLinks = (directory) =>
 	!exists(directory)
 		? []
@@ -117,9 +115,11 @@ const externalLinks = (directory) =>
 			});
 const tracedModules = path.join(fs.realpathSync(STANDALONE), "node_modules");
 for (const link of externalLinks(path.join(STANDALONE, ".next", "node_modules"))) {
+	let resolved;
 	let target;
 	try {
-		target = path.relative(tracedModules, fs.realpathSync(link));
+		resolved = fs.realpathSync(link);
+		target = path.relative(tracedModules, resolved);
 	} catch {
 		console.error(`[build-server] REFUSING: external module link ${path.relative(STANDALONE, link)} has an unresolvable target.`);
 		process.exit(1);
@@ -131,6 +131,17 @@ for (const link of externalLinks(path.join(STANDALONE, ".next", "node_modules"))
 		console.error("             Installers that copy links as directories leave it unable to load its nested dependencies.");
 		console.error("             Make the package resolvable from the project root (e.g. a direct dependency).");
 		process.exit(1);
+	}
+	if (process.platform === "win32") {
+		const staging = fs.mkdtempSync(path.join(path.dirname(link), ".external-"));
+		try {
+			const materialized = path.join(staging, "package");
+			fs.cpSync(resolved, materialized, { recursive: true, dereference: true });
+			fs.unlinkSync(link);
+			fs.renameSync(materialized, link);
+		} finally {
+			fs.rmSync(staging, { recursive: true, force: true });
+		}
 	}
 }
 

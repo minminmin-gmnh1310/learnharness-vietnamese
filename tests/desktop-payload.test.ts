@@ -97,6 +97,27 @@ function linkExternal(root: string, write: (relative: string, content?: string) 
 }
 
 describe("desktop standalone payload", () => {
+	it("loads the Pi AI external subpath after relocating a Windows payload", { skip: process.platform !== "win32" }, () => {
+		withPayload(({ root, write, run }) => {
+			const name = "@earendil-works/pi-ai-5e96b54476ded9ea";
+			const packagePath = path.join(STANDALONE, "node_modules", "@earendil-works", "pi-ai");
+			linkExternal(root, write, name, "@earendil-works/pi-ai");
+			write(path.join(packagePath, "package.json"), JSON.stringify({ type: "module", exports: { "./providers/all": "./providers.js" } }));
+			write(path.join(packagePath, "providers.js"), "export const loaded = true;");
+			write(path.join(STANDALONE, ".next", "server", "chunks", "probe.mjs"),
+				`import { loaded } from "${name}/providers/all"; if (!loaded) process.exit(1);`);
+			const result = run();
+			assert.equal(result.status, 0, String(result.stderr));
+			const relocated = path.join(root, "installed-server");
+			fs.renameSync(path.join(root, STANDALONE), relocated);
+			const probe = spawnSync(process.execPath, [path.join(relocated, ".next", "server", "chunks", "probe.mjs")], {
+				cwd: relocated, encoding: "utf8", timeout: 10_000,
+			});
+			assert.equal(probe.status, 0, String(probe.stderr));
+			assert.equal(fs.lstatSync(path.join(relocated, ".next", "node_modules", name)).isSymbolicLink(), false);
+		});
+	});
+
 	it("refuses missing native dictation worker, addon or runtime library", () => {
 		for (const asset of ["src/server/local-stt/worker.cjs", `node_modules/${SHERPA_PLATFORM}/sherpa-onnx.node`, `node_modules/${SHERPA_PLATFORM}/${SHERPA_LIBS[0]}`]) {
 			withPayload(({ root, run }) => {
