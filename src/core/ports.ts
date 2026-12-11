@@ -19,6 +19,7 @@ import type {
 	ChatSummary,
 	GraphChain,
 	GraphNode,
+	GraphPositionLedger,
 	JobKind,
 	JobRecord,
 	PluginJobMetadata,
@@ -164,8 +165,9 @@ export interface GraphStore {
 	 *  WRITTEN ONLY by the incremental settle after a merge (core/layout.ts
 	 *  settleGraphLayout) — read-only for everything else. */
 	readPositions(): Record<string, Position>;
+	readPositionLedger?(): GraphPositionLedger;
 	/** Replace the whole ledger (the settle is a full-graph computation). */
-	writePositions(positions: Record<string, Position>): void;
+	writePositions(positions: Record<string, Position>, subjectClusters?: Record<string, string>): void;
 
 	/** THE DESTRUCTIVE SEAM (session-deletion wave 6, owner 2026-09-22 —
 	 *  the first non-append operation on these ledgers): atomically

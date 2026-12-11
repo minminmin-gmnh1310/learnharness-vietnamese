@@ -5,6 +5,7 @@ import { test } from "node:test";
 import type { parseHTML } from "linkedom";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
+import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { readSourceText, sourceElements } from "../components/selection-text.ts";
 import type { LhMessage } from "../src/core/index.ts";
 import { messageAnchorId, newUserMessage } from "../src/core/index.ts";
@@ -120,7 +121,7 @@ test("notebook cards stay collapsed and the session viewer copies and exports no
 	t.mock.method(URL, "revokeObjectURL", () => {});
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Đại lượng ngẫu nhiên" initialSubjectId={subject.id} initialMessages={messages} />, {
+		fixture = await mountPluginChrome({ activate() {} }, <><KeyboardShortcuts /><Chat chatId="one" title="Đại lượng ngẫu nhiên" initialSubjectId={subject.id} initialMessages={messages} /></>, {
 			pathname,
 			prepareDom(dom) {
 				const restore = prepareTranscriptDom(dom);
@@ -166,19 +167,54 @@ test("notebook cards stay collapsed and the session viewer copies and exports no
 		await click(card);
 		assert.equal(card.getAttribute("aria-expanded"), "false");
 
-		await click(button("Vở ghi (2)"));
+		const key = async (target: HTMLElement, key: string, altKey = false) => {
+			const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key, altKey });
+			await act(async () => { target.dispatchEvent(event); });
+			return event.defaultPrevented;
+		};
+		const notebook = button("Vở ghi (2)");
+		const composer = document.querySelector<HTMLElement>('textarea,[contenteditable="true"]');
+		assert.ok(composer);
+		composer.focus();
+		assert.equal(await key(composer, "v"), false);
+		assert.equal(await key(composer, "v", true), true);
 		const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Vở ghi của phiên"]');
 		assert.ok(dialog);
-		assert.match(dialog.textContent ?? "", /Môn học: Xác suất.*?1\. Kỳ vọng.*?Ghi chú đầu phiên\..*?2\. Phương sai/s);
+		const scroller = dialog.querySelector<HTMLElement>(".overflow-auto")!;
+		assert.equal(document.activeElement, scroller);
+		assert.equal(scroller.scrollTop ?? 0, 0);
+		assert.match(dialog.textContent ?? "", /Môn học: Xác suất.*?2\. Phương sai.*?1\. Kỳ vọng.*?Ghi chú đầu phiên\./s);
 		assert.ok(dialog.querySelector(".katex"));
 		await click(button("Copy toàn bộ", dialog));
 		assert.match(clipboard[1]!, /^# Vở ghi: Đại lượng ngẫu nhiên\n\n\*\*Môn học:\*\* Xác suất\n[\s\S]*\$x\^2\$/);
+		assert.match(clipboard[1]!, /## 1\. Kỳ vọng[\s\S]*## 2\. Phương sai/);
 		assert.ok(button("Đã sao chép", dialog));
 		await click(button("Xuất .md", dialog));
 		assert.deepEqual(downloads, ["dai-luong-ngau-nhien-vo-ghi.md"]);
 		assert.equal(blobs[0]?.type, "text/markdown;charset=utf-8");
 		assert.equal(await blobs[0]?.text(), clipboard[1]);
-		await click(button("Đóng", dialog));
+		scroller.scrollTop = 50;
+		assert.equal(await key(scroller, "v", true), true);
+		assert.equal(document.querySelector('[aria-label="Vở ghi của phiên"]'), null);
+		await new Promise(resolve => setTimeout(resolve, 10));
+		assert.equal(document.activeElement, composer);
+		notebook.focus();
+		await click(notebook);
+		const reopened = document.querySelector<HTMLElement>('[aria-label="Vở ghi của phiên"] .overflow-auto')!;
+		assert.equal(reopened.scrollTop ?? 0, 0);
+		assert.equal(await key(reopened, "Escape"), true);
+		assert.equal(document.querySelector('[aria-label="Vở ghi của phiên"]'), null);
+		await new Promise(resolve => setTimeout(resolve, 10));
+		assert.equal(document.activeElement, notebook);
+
+		await fixture.render(<><KeyboardShortcuts /><Chat key="empty" chatId="one" title="Phiên trống" initialMessages={[]} /></>);
+		const empty = button("Vở ghi (0)");
+		empty.focus();
+		assert.equal(await key(empty, "v", true), true);
+		const emptyDialog = document.querySelector<HTMLElement>('[aria-label="Vở ghi của phiên"]')!;
+		assert.match(emptyDialog.textContent ?? "", /Phiên này chưa có ghi chú nào/);
+		assert.equal(button("Xuất .md", emptyDialog).disabled, true);
+		assert.equal(await key(button("Đóng", emptyDialog), "Escape"), true);
 		assert.equal(document.querySelector('[aria-label="Vở ghi của phiên"]'), null);
 	} finally {
 		await fixture?.close();

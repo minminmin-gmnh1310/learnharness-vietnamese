@@ -68,7 +68,9 @@ import type {
 import type { GraphExtractionLanguage } from "./settings.ts";
 import { MIN_CLUSTER_SIZE } from "./clusters.ts";
 import { formatChainLine } from "./chains.ts";
-import { attachImpToCommunities, birthSessionOf, birthSessionPartition } from "./session-clusters.ts";
+import { birthSessionOf, birthSessionPartition } from "./session-clusters.ts";
+import { graphCommunities, seedSubjectPositions, type GraphSubjectResolver } from "./subject-clusters.ts";
+import { incrementalLayout } from "./layout.ts";
 import { sourceFileLabel } from "./source-label.ts";
 import type { ChatStore, GraphStore } from "./ports.ts";
 
@@ -542,6 +544,7 @@ export function graphSnapshot(
 	sourceNames: Readonly<Record<string, string>> = {},
 	getChatTitle: (id: string) => string | undefined = (id) => deps.chatStore.getChat(id)?.title,
 	notesSources?: readonly NotesSource[],
+	subjects?: GraphSubjectResolver,
 ): GraphSnapshot {
 	const graph = getGraph(deps.graphStore);
 	// The canvas-facing lossy image: propositions + derived implication
@@ -591,48 +594,39 @@ export function graphSnapshot(
 		if (ids.length > 0) nodeSessions[nodeId] = ids;
 	}
 
-	// BIRTH-SESSION CLUSTERS (wave 7, owner-locked 2026-09-23): embeddings
-	// are dead — a cluster is the SESSION THAT CREATED ITS PROPOSITIONS,
-	// derived on read from provenance (core/session-clusters.ts). The label
-	// is the session's NAME (chat title / file path): no LLM naming pass, no
-	// persisted partition to invalidate. MIN_CLUSTER_SIZE stays the hull
-	// presentation rule (a region needs >= 3 propositions for a hull). A
-	// birth session whose record is gone (deleted chat) keeps its members
-	// but renders unlabeled — honest, never guessed.
-	// PROPOSITIONS ONLY (owner, 2026-09-30): derived implication nodes
-	// never partition — the stored world clusters, its image follows.
-	const communities = birthSessionPartition(graph.nodes);
-	const clusters: Cluster[] = communities
-		.filter((community) => community.members.length >= MIN_CLUSTER_SIZE)
+	const grouping = graphCommunities(graph.nodes, graph.chains, subjects);
+	const clusters: Cluster[] = grouping.communities
+		.filter(({ id }) => grouping.labels.has(id) || (grouping.propositionCounts.get(id) ?? 0) >= MIN_CLUSTER_SIZE)
 		.map((community) => {
 			// Display names never replace the original provenance path.
 			const file = fileSources[community.id];
 			return {
 				id: community.id,
-				label: sessions[community.id] ?? (file === undefined ? null : sourceNames[community.id] ?? sourceFileLabel(file)),
+				label: grouping.labels.get(community.id) ?? sessions[community.id] ?? (file === undefined ? null : sourceNames[community.id] ?? sourceFileLabel(file)),
 				members: community.members,
 			};
 		});
-	// IMP-NODE CLUSTER ASSIGNMENT (owner, 2026-09-30): majority among the
-	// premises' birth sessions, ties to the chain's own birth — attached
-	// AFTER the hull filter so a two-proposition community + its bundle
-	// never resurrects a hull (the filter counts propositions). Both
-	// cluster-membership consumers — the sim's centroid pull and the
-	// canvas's region rasterization — read it through this one list.
-	attachImpToCommunities(clusters, graph.nodes, graph.chains);
-
-	// Resting layout (Option A): the positions ledger, when the settle has
-	// ever run. Absent on a fresh graph — the view falls back to its own
-	// one-shot pass until the first merge writes the ledger.
-	const positions = deps.graphStore.readPositions();
+	const withSubjects = <T extends { id: string }>(item: T): T & { subjectIds?: string[] } => {
+		const subjectIds = grouping.subjectsById.get(item.id);
+		return subjectIds ? { ...item, subjectIds } : item;
+	};
+	const layout = deps.graphStore.readPositionLedger?.() ?? { positions: deps.graphStore.readPositions() };
+	const seed = grouping.labels.size ? seedSubjectPositions(layout, grouping) : null;
+	// Project old coordinates in memory. Only the ordinary merge and drag
+	// paths persist a settled layout.
+	const positions = seed?.changed ? Object.fromEntries(incrementalLayout(nodes, view.edges, seed.previous, {
+		clusters: grouping.communities,
+		logicalEdges: view.logicalEdges,
+		impLinks: view.impLinks,
+	})) : layout.positions;
 
 	return {
-		nodes,
-		propositions: graph.nodes,
+		nodes: nodes.map(withSubjects),
+		propositions: graph.nodes.map(withSubjects),
 		edges: view.edges,
 		logicalEdges: view.logicalEdges,
 		impLinks: view.impLinks,
-		chains: graph.chains,
+		chains: graph.chains.map(withSubjects),
 		sessions,
 		fileSources,
 		nodeSessions,

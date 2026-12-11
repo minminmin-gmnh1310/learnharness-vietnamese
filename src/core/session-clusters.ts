@@ -58,13 +58,16 @@ export function birthSessionOf(node: Pick<GraphNode, "provenance">): string | nu
  * ties break by session id ascending). A node with no provenance is left
  * unclustered — it belongs to no session the graph can name.
  */
-export function birthSessionPartition(nodes: readonly GraphNode[]): BirthSessionCluster[] {
+export function birthSessionPartition(
+	nodes: readonly GraphNode[],
+	clusterOf: (node: GraphNode) => string | null = birthSessionOf,
+): BirthSessionCluster[] {
 	const members = new Map<string, string[]>();
 	const seen = new Set<string>();
 	for (const node of nodes) {
 		if (seen.has(node.id)) continue;
 		seen.add(node.id);
-		const birth = birthSessionOf(node);
+		const birth = clusterOf(node);
 		if (birth === null) continue;
 		const bucket = members.get(birth);
 		if (bucket) bucket.push(node.id);
@@ -85,13 +88,13 @@ export function birthSessionPartition(nodes: readonly GraphNode[]): BirthSession
 export function impClusterKey(
 	chain: Pick<GraphChain, "premises" | "provenance">,
 	birthOf: (nodeId: string) => string | null,
+	own = chain.provenance[0]?.chatId ?? null,
 ): string | null {
 	const counts = new Map<string, number>();
 	for (const premise of chain.premises) {
 		const birth = birthOf(premise);
 		if (birth !== null) counts.set(birth, (counts.get(birth) ?? 0) + 1);
 	}
-	const own = chain.provenance[0]?.chatId ?? null;
 	if (counts.size === 0) return own;
 	let max = 0;
 	for (const n of counts.values()) if (n > max) max = n;
@@ -115,14 +118,15 @@ export function attachImpToCommunities(
 	communities: Array<{ id: string; members: string[] }>,
 	propositions: ReadonlyArray<Pick<GraphNode, "id" | "provenance">>,
 	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion" | "provenance">>,
+	subjectOf?: (id: string) => string | undefined,
 ): void {
-	const birthById = new Map(propositions.map((node) => [node.id, birthSessionOf(node)]));
-	const live = new Set(propositions.map((node) => node.id));
+	const birthById = new Map(propositions.map((node) => [node.id, subjectOf?.(node.id) ?? birthSessionOf(node)]));
+	const byId = new Map(communities.map((community) => [community.id, community]));
 	for (const chain of chains) {
 		if (chain.premises.length < 2) continue;
-		if (!live.has(chain.conclusion) || !chain.premises.every((p) => live.has(p))) continue;
-		const key = impClusterKey(chain, (id) => birthById.get(id) ?? null);
-		const community = key === null ? undefined : communities.find((c) => c.id === key);
+		if (!birthById.has(chain.conclusion) || !chain.premises.every((p) => birthById.has(p))) continue;
+		const key = impClusterKey(chain, (id) => birthById.get(id) ?? null, subjectOf?.(chain.id));
+		const community = key === null ? undefined : byId.get(key);
 		if (!community) continue;
 		community.members.push(chain.id);
 	}

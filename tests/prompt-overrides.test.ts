@@ -48,6 +48,25 @@ const { GET: getPromptSegments } = await import("../app/api/settings/prompts/rou
 const { readSettingsRecord } = await import("../src/server/index.ts");
 const runtimeGuidance = /\n\n---\n\n# (?:Study mode: |Scaffolding fade and transfer ladder)/;
 
+it("guides natural Vietnamese throughout questioning, explanation and feedback", () => {
+	for (const kind of ["teacher", "prober", "practice"] as const) {
+		const prompt = teacherAgent.composeInstructions(kind);
+		assert.match(prompt, /gọi người học là “bạn”, không gọi là “em”/);
+		assert.match(prompt, /tránh dịch từng chữ[\s\S]*lời giải liền mạch/);
+	}
+	const teacher = teacherAgent.composeInstructions("teacher");
+	assert.match(teacher, /chỗ đúng hoặc bước đầu tiên chưa hợp lý, giải thích vì sao, rồi nối sang lập luận đúng/);
+	assert.match(teacher, /Cuối câu hỏi, nêu rõ phần cần trả lời[\s\S]*Lặp lại lượt rút 2 viên đó 100 lần/);
+	assert.match(teacher, /Use quiz_batch with mastery set to "check"/);
+	const prober = teacherAgent.composeInstructions("prober");
+	assert.match(prober, /chốt bằng yêu cầu cụ thể[\s\S]*mỗi lượt gồm những gì/);
+	assert.match(prober, /Call `probe_done` once, with no question outstanding/);
+	const practice = teacherAgent.composeInstructions("practice");
+	assert.match(practice, /Nêu rõ mỗi lượt thử[\s\S]*Dùng biến thể để kiểm tra cách lập luận/);
+	assert.match(practice, /hai hoặc ba câu liên kết/);
+	assert.match(practice, /Conclude before posing the next/);
+});
+
 it("composes role-specific study guidance and keeps balanced prompts and local overrides", () => {
 	const expected = {
 		prober: [/at most two targeted diagnostic questions/, /explain mechanisms or reason through targeted cases/],

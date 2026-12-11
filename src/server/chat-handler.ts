@@ -14,7 +14,7 @@ import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "..
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
-import { subjectGraphSourceIds } from "./subject-graph-sources.ts";
+import { graphSubjectResolver, subjectGraphSourceIds } from "./subject-graph-sources.ts";
 import { analyzeMistakes } from "../agent/subagents/mistakes.ts";
 import { createMistakeScanner, practiceMistakes } from "./mistakes.ts";
 import { practicePedagogyState } from "../core/practice-pedagogy.ts";
@@ -146,6 +146,7 @@ export const extraction = createExtractionPipeline({
 	getNotesExtractionConcurrency: () => effectiveSettings().graph.notesExtractionConcurrency,
 	getExtractionLanguage: () => effectiveSettings().graph.extractionLanguage,
 	getSubjectSourceIds: subjectGraphSourceIds,
+	getGraphSubjectResolver: graphSubjectResolver,
 	stageProvider: resolveStageProvider,
 	prepareStages: (roles = ["extractor", "auditor"], chatId) => {
 		const providers = roles.map((role) => resolveStageProvider(role, chatId));

@@ -57,12 +57,13 @@ export async function saveSubjectDraft(id: string | undefined, draft: SubjectDra
 	});
 	if (!response.ok) throw new Error("Không lưu được môn học. Hãy kiểm tra thông tin và quyền truy cập tài liệu.");
 	const { subject } = await response.json() as { subject: Subject };
+	const renamed = subjects.some((current) => current.id === subject.id && current.name !== subject.name);
 	revision++;
 	subjects = subjects.some(({ id }) => id === subject.id)
 		? subjects.map((current) => current.id === subject.id ? subject : current)
 		: [...subjects, subject];
 	publish();
-	if (draft.sources !== undefined) window.dispatchEvent(new window.Event(SUBJECT_MEMBERSHIP_CHANGED));
+	if (renamed || draft.sources !== undefined) window.dispatchEvent(new window.Event(SUBJECT_MEMBERSHIP_CHANGED));
 	return subject;
 }
 

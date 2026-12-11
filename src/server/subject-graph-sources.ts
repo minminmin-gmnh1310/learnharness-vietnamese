@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { NotesSource } from "../core/contracts/graph.ts";
 import type { Subject } from "../core/contracts/subject.ts";
+import type { GraphSubjectResolver } from "../core/subject-clusters.ts";
 import { stores } from "./stores.ts";
 
 /** Compare stored identities only. Browser uploads carry relative labels;
@@ -32,6 +33,24 @@ export function subjectSourceIndex(subjects: readonly Subject[], files: readonly
 		if (ids) byId.set(source.id, new Set([...(byId.get(source.id) ?? []), ...ids]));
 	}
 	return { byPath, byId };
+}
+
+export function graphSubjectResolver(files = stores.graphStore.readSources()): GraphSubjectResolver | undefined {
+	const subjects = stores.subjectStore.list();
+	if (!subjects.length) return undefined;
+	const names = new Map(subjects.map(({ id, name }) => [id, name]));
+	const { byId } = subjectSourceIndex(subjects, files);
+	const owners = new Map<string, string[]>();
+	return {
+		names,
+		subjectsForSource(sourceId) {
+			if (!owners.has(sourceId)) {
+				const subjectId = stores.chatStore.getChatSourceMetadata(sourceId)?.subjectId;
+				owners.set(sourceId, [...(subjectId ? [subjectId] : []), ...(byId.get(sourceId) ?? [])]);
+			}
+			return owners.get(sourceId)!;
+		},
+	};
 }
 
 export function subjectGraphSourceIds(source: { chatId: string } | { filePath?: string; sourceId?: string; subjectId?: string }): ReadonlySet<string> | undefined {

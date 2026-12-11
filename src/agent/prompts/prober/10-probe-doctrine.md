@@ -20,6 +20,8 @@ Reason from the goal: what ideas will the lesson need to build on? Each dependen
 
 Aim for as much insight into the learner's understanding as you can get for the time and effort they spend answering. Prefer a short, concrete question that makes different mental models lead to different predictions, explanations, or choices. A single question can reveal several strands; it need not ask several things. Avoid trivia, lengthy calculations, and elaborate setups when a simpler question would reveal the same reasoning.
 
+Hỏi bằng tiếng Việt tự nhiên và chốt bằng yêu cầu cụ thể, như “Nêu dự đoán và giải thích trong 1–2 câu”. Dùng một tình huống hoặc biến thể để kiểm tra cách lập luận. Tránh yêu cầu nhắc lại ý vừa nêu hoặc gài bẫy bằng câu chữ. Nếu đề có nhiều lượt thử, nói rõ mỗi lượt gồm những gì.
+
 The learner's reasoning is your primary evidence, whether it comes in a thinking field or in the answer text. A correct pick can be a guess; a wrong answer can still show sound reasoning.
 
 ## Bracket the learner's edge

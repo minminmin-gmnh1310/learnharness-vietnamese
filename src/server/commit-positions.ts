@@ -21,6 +21,8 @@
 import type { Position } from "../core/contracts.ts";
 import { deriveView, getGraph } from "../core/graph.ts";
 import { settleGraphLayout } from "../core/layout-settle.ts";
+import { graphCommunities } from "../core/subject-clusters.ts";
+import { graphSubjectResolver } from "./subject-graph-sources.ts";
 import { stores } from "./stores.ts";
 
 /** Max |x| or |y| accepted — NaN/Infinity clamp here, absurd too. */
@@ -39,7 +41,8 @@ export function commitPositions(input: unknown): Record<string, Position> {
 	// the DERIVED arg_ implication nodes (deriveView of the current graph
 	// — the same derivation the snapshot serves, so ids agree by
 	// construction).
-	const known = new Set(deriveView(getGraph(stores.graphStore)).nodes.map((n) => n.id));
+	const graph = getGraph(stores.graphStore);
+	const known = new Set(deriveView(graph).nodes.map((n) => n.id));
 
 	const positions: Record<string, Position> = {};
 	for (const [id, value] of Object.entries(raw)) {
@@ -55,7 +58,9 @@ export function commitPositions(input: unknown): Record<string, Position> {
 	}
 	if (Object.keys(positions).length === 0) return {};
 
-	stores.graphStore.writePositions(positions);
+	const subjects = graphSubjectResolver();
+	const { subjectClusters } = graphCommunities(graph.nodes, graph.chains, subjects);
+	stores.graphStore.writePositions(positions, subjectClusters);
 
 	// The graph grew past what the client knew (a merge landed mid-drag):
 	// absorb the new nodes with the client's rest state as anchors. The
@@ -64,7 +69,7 @@ export function commitPositions(input: unknown): Record<string, Position> {
 	// comparison broke once args counted as persistable).
 	for (const id of known) {
 		if (!(id in positions)) {
-			settleGraphLayout(stores.graphStore);
+			settleGraphLayout(stores.graphStore, subjects);
 			break;
 		}
 	}

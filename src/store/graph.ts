@@ -41,6 +41,7 @@ import { createFileCache } from "./file-cache.ts";
 import type {
 	GraphChain,
 	GraphNode,
+	GraphPositionLedger,
 	ExtractionRunUsage,
 	NotesSource,
 	Position,
@@ -200,10 +201,13 @@ export const graphStore: GraphStore = {
 
 	// ── the layout ledger (config.POSITIONS_FILE — a JSON map) ──
 	readPositions(): Record<string, Position> {
-		return readPositionMap();
+		return readPositionLedger().positions;
 	},
-	writePositions(positions: Record<string, Position>): void {
-		writePositionMap(positions);
+	readPositionLedger,
+	writePositions(positions: Record<string, Position>, subjects?: Record<string, string>): void {
+		const previous = subjects ?? readPositionLedger().subjectClusters ?? {};
+		const subjectClusters = Object.fromEntries(Object.entries(previous).filter(([id]) => Object.hasOwn(positions, id)));
+		writePositionMap({ positions, ...(Object.keys(subjectClusters).length ? { subjectClusters } : {}) });
 	},
 
 	/** THE DESTRUCTIVE SEAM (wave 6 session deletion): atomic full-content
@@ -241,29 +245,32 @@ export const graphStore: GraphStore = {
  *  whole map. The updatedAt stamp exists for future live-physics conflict
  *  handling (a browser commit must be able to detect "the graph changed
  *  underneath me"); reads just return the map. */
-function readPositionMap(): Record<string, Position> {
+function readPositionLedger(): GraphPositionLedger {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(POSITIONS_FILE, "utf-8");
 	} catch {
-		return {}; // no ledger yet — nothing has ever settled
+		return { positions: {} }; // no ledger yet — nothing has ever settled
 	}
 	try {
 		const parsed: unknown = JSON.parse(raw);
-		if (!isRecord(parsed) || !isRecord(parsed.positions)) return {};
-		const out: Record<string, Position> = {};
+		if (!isRecord(parsed) || !isRecord(parsed.positions)) return { positions: {} };
+		const positions: Record<string, Position> = {};
 		for (const [id, value] of Object.entries(parsed.positions)) {
-			if (isPosition(value)) out[id] = { x: value.x, y: value.y };
+			if (isPosition(value)) positions[id] = { x: value.x, y: value.y };
 		}
-		return out;
+		if (!isRecord(parsed.subjectClusters)) return { positions };
+		const subjectClusters = Object.fromEntries(Object.entries(parsed.subjectClusters)
+			.filter(([, cluster]) => typeof cluster === "string")) as Record<string, string>;
+		return { positions, subjectClusters };
 	} catch {
-		return {};
+		return { positions: {} };
 	}
 }
 
-function writePositionMap(positions: Record<string, Position>): void {
+function writePositionMap(layout: GraphPositionLedger): void {
 	fs.mkdirSync(path.dirname(POSITIONS_FILE), { recursive: true });
-	writeFileAtomicSync(POSITIONS_FILE, JSON.stringify({ positions, updatedAt: new Date().toISOString() }, null, "\t"));
+	writeFileAtomicSync(POSITIONS_FILE, JSON.stringify({ ...layout, updatedAt: new Date().toISOString() }, null, "\t"));
 }
 
 const isPosition = (v: unknown): v is Position =>

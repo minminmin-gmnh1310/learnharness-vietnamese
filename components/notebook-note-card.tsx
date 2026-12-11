@@ -1,16 +1,18 @@
 "use client";
 
 import { BookOpenIcon, CheckIcon, ChevronDownIcon, CopyIcon, DownloadIcon } from "lucide-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
 import { HostDialog } from "@/components/host-dialog";
 import { HostMarkdown } from "@/components/host-markdown";
+import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { copyText } from "@/components/md-blocks";
+import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { useSubjectAssignments, useSubjects } from "@/components/subject-snapshot";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import { collectSessionNotebookNotes, compileSessionNotebookMarkdown, formatNotebookNoteMarkdown, type LhMessage, type NotebookExtraction, type NotebookNote } from "@/src/core";
+import { collectSessionNotebookNotes, compileSessionNotebookMarkdown, formatNotebookNoteMarkdown, kbdEventForAction, type LhMessage, type NotebookExtraction, type NotebookNote } from "@/src/core";
 
 function useNotebookCopy() {
 	const [feedback, setFeedback] = useState("");
@@ -57,34 +59,50 @@ export const SessionNotebook = memo(function SessionNotebook({ chatId, initialSu
 	readNote: (text: string) => NotebookExtraction;
 }) {
 	const [open, setOpen] = useState(false);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const scrollerRef = useRef<HTMLDivElement>(null);
+	const controller = useOptionalInteractionLayers();
+	useEffect(() => {
+		const eventName = kbdEventForAction("toggle-session-notebook");
+		const toggle = (event: Event) => {
+			if (event.defaultPrevented || !isInteractionScopeEligible(open ? scrollerRef.current : triggerRef.current, controller)) return;
+			event.preventDefault();
+			if (!open && document.activeElement === document.body) triggerRef.current?.focus({ preventScroll: true });
+			setOpen(!open);
+		};
+		window.addEventListener(eventName, toggle);
+		return () => window.removeEventListener(eventName, toggle);
+	}, [controller, open]);
 	const notes = useMemo(() => collectSessionNotebookNotes(messages, readNote), [messages, readNote]);
 	const subjects = useSubjects();
 	const assignment = useSubjectAssignments().get(chatId);
 	const subjectName = subjects.find(({ id }) => id === (assignment ? assignment.subjectId : initialSubjectId))?.name;
-	const markdown = useMemo(() => open && notes.length ? compileSessionNotebookMarkdown({ sessionTitle: title, subjectName, notes }) : "",
+	const preview = useMemo(() => open && notes.length ? compileSessionNotebookMarkdown({ sessionTitle: title, subjectName, notes, newestFirst: true }) : "",
 		[open, notes, title, subjectName]);
+	const exportMarkdown = () => compileSessionNotebookMarkdown({ sessionTitle: title, subjectName, notes });
 	const { copy, copied, feedback } = useNotebookCopy();
 	return (
 		<>
-			<button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+			<button ref={triggerRef} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
 				className={cn("lh-no-drag flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs hover:bg-accent hover:text-foreground",
 					notes.length ? "text-foreground" : "text-muted-foreground")}>
 				<BookOpenIcon aria-hidden className="size-3 shrink-0" /> Vở ghi ({notes.length})
 			</button>
 			<HostDialog open={open} onClose={() => { setOpen(false); return "closed"; }} aria-label="Vở ghi của phiên"
+				initialFocusRef={scrollerRef} returnFocusFallback={open ? triggerRef.current ?? undefined : undefined}
 				backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
 				frame={<section className="lh-no-drag flex max-h-[80dvh] w-[min(42rem,calc(100vw-2rem))] flex-col rounded-xl border bg-card shadow-xl" />}>
-				<div className="min-h-0 flex-1 overflow-auto px-4 py-3">
-					{markdown ? <HostMarkdown text={markdown} /> : <p className="text-sm text-muted-foreground">Phiên này chưa có ghi chú nào.</p>}
+				<div ref={scrollerRef} tabIndex={-1} className="min-h-0 flex-1 overflow-auto px-4 py-3">
+					{preview ? <HostMarkdown text={preview} /> : <p className="text-sm text-muted-foreground">Phiên này chưa có ghi chú nào.</p>}
 				</div>
 				<div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
-					<Button size="sm" variant="outline" disabled={!markdown} onClick={() => void copy(markdown)}>
+					<Button size="sm" variant="outline" disabled={!notes.length} onClick={() => void copy(exportMarkdown())}>
 						{copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />} {copied ? feedback : "Copy toàn bộ"}
 					</Button>
 					<span className="sr-only" role="status">{feedback}</span>
-					<Button size="sm" variant="outline" disabled={!markdown} onClick={() => {
+					<Button size="sm" variant="outline" disabled={!notes.length} onClick={() => {
 						const slug = slugFilename((title.trim() || "Phiên học").replace(/[đĐ]/g, "d"));
-						downloadFile(`${slug}-vo-ghi.md`, markdown, "text/markdown;charset=utf-8");
+						downloadFile(`${slug}-vo-ghi.md`, exportMarkdown(), "text/markdown;charset=utf-8");
 					}}><DownloadIcon aria-hidden /> Xuất .md</Button>
 					<Button size="sm" variant="ghost" className="ml-auto" onClick={() => setOpen(false)}>Đóng</Button>
 				</div>

@@ -71,15 +71,15 @@ export function formatNotebookNoteMarkdown(note: NotebookNote): string {
 	return `# ${headingText(note.title)}\n\n${note.markdown}\n`;
 }
 
-export function compileSessionNotebookMarkdown({ sessionTitle, subjectName, notes }: {
+export function compileSessionNotebookMarkdown({ sessionTitle, subjectName, notes, newestFirst = false }: {
 	sessionTitle: string;
 	subjectName?: string | null;
 	notes: readonly NotebookNote[];
+	newestFirst?: boolean;
 }): string {
 	const sections = [`# Vở ghi: ${headingText(sessionTitle) || "Phiên học"}`];
 	if (subjectName?.trim()) sections.push(`**Môn học:** ${headingText(subjectName)}`);
-	notes.forEach((note, index) => {
-		sections.push(`## ${index + 1}. ${headingText(note.title)}\n\n${note.markdown}`);
-	});
+	const entries = notes.map((note, index) => `## ${index + 1}. ${headingText(note.title)}\n\n${note.markdown}`);
+	sections.push(...(newestFirst ? entries.reverse() : entries));
 	return `${sections.join("\n\n")}\n`;
 }

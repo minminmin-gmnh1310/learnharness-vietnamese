@@ -271,16 +271,20 @@ export interface AuditVerdicts {
 	links: IdentityLink[];
 }
 
-/** Rendered cluster in a graph snapshot. Members are proposition node IDs;
- * hull geometry is derived from their positions at render time. */
+/** Rendered cluster in a graph snapshot. Hull geometry comes from its members. */
 export interface Cluster {
-	/** The labeling record id when claimed; unlabeled clusters still
-	 * appear (hull, no name) with a member-hash id. */
+	/** A namespaced Subject ID or the original chat/document source ID. */
 	id: string;
-	/** null until the naming call has minted/claimed a labeling. */
+	/** Subject name or source title, null when the source is gone. */
 	label: string | null;
 	/** Node ids, sorted. Hull + centroid are renderer concerns. */
 	members: string[];
+}
+
+export interface GraphPositionLedger {
+	positions: Record<string, Position>;
+	/** Subject cluster the coordinates were settled for, by node ID. */
+	subjectClusters?: Record<string, string>;
 }
 
 export interface GraphViewNode extends GraphNode {
@@ -324,12 +328,8 @@ export interface GraphSnapshot {
 	fileSources: Record<string, string>;
 	/** nodeId → chatIds that touched the node (click-through provenance). */
 	nodeSessions: Record<string, string[]>;
-	/** Birth-session communities (core/session-clusters.ts: each
-	 * proposition joins the cluster of the session that birthed it —
-	 * session provenance, no Louvain, no embeddings), MIN_CLUSTER_SIZE
-	 * ≥ 3 as the hull presentation rule. Propositions only — implication
-	 * nodes are never partitioned. Purely provenance-derived — never
-	 * depends on layout. */
+	/** Communities resolved from Subject membership, with a birth-source
+	 * fallback. Derived from provenance independently of coordinates. */
 	clusters: Cluster[];
 	/** Resting layout positions per node id, when a positions ledger
 	 *  exists (core/layout.ts settle writes it). Absent on a fresh graph —

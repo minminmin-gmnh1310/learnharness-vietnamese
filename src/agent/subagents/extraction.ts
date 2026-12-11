@@ -32,6 +32,7 @@ import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type Gr
 import type { GraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
+import type { GraphSubjectResolver } from "../../core/subject-clusters.ts";
 import { batchRuns, coverageOf, coverageSlots, practiceReveals, type CoverageSlot } from "../../core/coverage.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
@@ -873,6 +874,7 @@ export interface ExtractionModels {
 type ExtractionSource = { chatId: string } | { filePath: string; sourceId?: string; subjectId?: string };
 
 export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
+	getGraphSubjectResolver?: () => GraphSubjectResolver | undefined;
 	/** Live source membership, injected by the server. Undefined means unassigned. */
 	getSubjectSourceIds?: (source: ExtractionSource) => ReadonlySet<string> | undefined;
 	/** The chunk budget — the transcript-token share of the extractor's
@@ -1445,7 +1447,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 										.filter((slot) => slot.tokens > 0)
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
 								});
-								settleGraphLayout(graphStore);
+								settleGraphLayout(graphStore, deps.getGraphSubjectResolver?.());
 								console.info(
 									`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`,
 								);
@@ -1695,7 +1697,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									mergedStats.droppedChains = (mergedStats.droppedChains ?? 0) + merged.droppedChains;
 								// The layout ledger evolves with each merge — the next
 								// snapshot fetch reflects every finished chunk.
-								settleGraphLayout(graphStore);
+								settleGraphLayout(graphStore, deps.getGraphSubjectResolver?.());
 								console.info(`[extraction ${jobKey}] merged: ${merged.nodes} nodes, ${merged.chains ?? 0} chains`);
 								return merged;
 							});
@@ -1833,7 +1835,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				}
 				setPhase(id, "merging", "notes", name);
 				const stats = applySubjectReconciliation(graphStore, live.graph, live.sources, plan);
-				if (stats.addedChains || stats.mergedDuplicates) settleGraphLayout(graphStore);
+				if (stats.addedChains || stats.mergedDuplicates) settleGraphLayout(graphStore, deps.getGraphSubjectResolver?.());
 				return { ...stats, fingerprint: readScope().fingerprint };
 			});
 		} finally {

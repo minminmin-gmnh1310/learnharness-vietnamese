@@ -56,6 +56,24 @@ afterEach(async () => {
 });
 
 describe("keyboard rebind shares layout normalization with dispatch", () => {
+	it("can rebind the notebook shortcut and restores Alt+V when reset", async () => {
+		const host = await mount();
+		const row = () => host.querySelector('[data-testid="kbd-row-toggle-session-notebook"]');
+		assert.match(row()?.textContent ?? "", /Bật\/tắt Vở ghi/);
+		assert.equal(row()?.querySelector("kbd")?.textContent, formatBinding("alt+v"));
+		await click(host, "kbd-rebind-toggle-session-notebook");
+		await press({ key: "w", code: "KeyW", altKey: true, shiftKey: true });
+		assert.deepEqual(loadOverrides(), { "toggle-session-notebook": "alt+shift+w" });
+		const remounted = await mount();
+		assert.equal(remounted.querySelector('[data-testid="kbd-row-toggle-session-notebook"] kbd')?.textContent, formatBinding("alt+shift+w"));
+		assert.equal(actionForBinding("alt+v"), undefined);
+		assert.equal(actionForBinding("alt+shift+w"), "toggle-session-notebook");
+		assert.equal(actionForBinding("mod+ "), "toggle-response-dock");
+		await click(remounted, "kbd-reset-toggle-session-notebook");
+		assert.deepEqual(loadOverrides(), {});
+		assert.equal(actionForBinding("alt+v"), "toggle-session-notebook");
+	});
+
 	it("captures a Russian modified key as an ordinary binding and resets it normally", async () => {
 		const host = await mount();
 		await click(host, "kbd-rebind-find");
