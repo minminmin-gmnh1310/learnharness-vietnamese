@@ -41,16 +41,10 @@ export async function POST(req: Request) {
 	if (body.interleave !== undefined && (typeof body.interleave !== "boolean" || kind !== "practice")) {
 		return Response.json({ error: "interleave must be a boolean for a practice session" }, { status: 400 });
 	}
-	// Stamp the Teacher model at birth. The session follows routing and its
-	// current study mode for reasoning until the learner picks a manual level.
 	const record = readSettingsRecord();
-	const strong = record?.models?.strong;
-	const teacher = record?.agentRouting?.teacher;
-	const model = teacher?.model ?? strong?.model;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, {
 		studyMode: body.studyMode ?? (drill.ids && subject ? "fast" : subject?.defaultStudyMode) ?? resolveStudyMode(record?.general),
 		...(typeof body.interleave === "boolean" ? { interleave: body.interleave } : {}),
-		...(model ? { model } : {}),
 	}, subject?.id ?? null, drill.ids);
 	// The session's map context (owner, 2026-10-04): the picked
 	// propositions ride the CREATION — message[0] is a graph-context

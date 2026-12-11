@@ -24,6 +24,7 @@ import {
 	noteSteersDurable,
 	reconcileUserSteers,
 	registerLiveAgent,
+	liveAgentModel,
 	restoreUncommittedAutomatic,
 	setJobRespawn,
 	setTurnRunner,
@@ -43,19 +44,16 @@ import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
-import { resolveAgentRoute, type AgentRouteMetadata, type ResolvedAgentRoute } from "../core/agent-routing.ts";
-import { withOpenRouterFailover } from "./openrouter-failover.ts";
-import { restoreOpenRouterCatalog } from "./openrouter-catalog.ts";
+import { resolveAgentRoute, sessionAgentRole, type AgentRouteMetadata, type ResolvedAgentRoute } from "../core/agent-routing.ts";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import { resolveSessionAgentRoute } from "./chat-routing.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
-	resolveRoleSpec,
 	resolveStudyMode,
 } from "../core/settings-resolution.ts";
-import { ModelsNotConfiguredError, ProviderKeyMissingError, modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, sameAgentModel, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
+import { ModelsNotConfiguredError, ProviderKeyMissingError, modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
@@ -148,9 +146,9 @@ export const extraction = createExtractionPipeline({
 	getNotesExtractionConcurrency: () => effectiveSettings().graph.notesExtractionConcurrency,
 	getExtractionLanguage: () => effectiveSettings().graph.extractionLanguage,
 	getSubjectSourceIds: subjectGraphSourceIds,
-	stageProvider: (role) => resolveStageProvider(role),
-	prepareStages: (roles = ["extractor", "auditor"]) => {
-		const providers = roles.map(resolveStageProvider);
+	stageProvider: resolveStageProvider,
+	prepareStages: (roles = ["extractor", "auditor"], chatId) => {
+		const providers = roles.map((role) => resolveStageProvider(role, chatId));
 		// Do not contact a catalog when one stage has no configured model.
 		if (providers.some((provider) => !provider)) return undefined;
 		const chatGPT = providers.includes("chatgpt");
@@ -181,7 +179,7 @@ export const scanMistakes = createMistakeScanner(stores, async (chatId, evidence
 	if (!providerKeyPresent(provider)) {
 		throw new ProviderKeyMissingError(provider, [ROLE_SLOT.extractor]);
 	}
-	const engine = routedEngine(route, true, undefined, "cheap", backgroundOutput);
+	const engine = routedEngine(route, true, undefined, "cheap");
 	return analyzeMistakes(chatId, evidence, engine, signal);
 });
 
@@ -201,53 +199,45 @@ setTurnRunner(async (chatId, input) => {
  *  the chain (role override → slot → NOTHING) may end empty, and undefined
  *  flows through to the per-need refusal gates (runner/extraction), read
  *  FRESH so a settings PUT between dispatch and spawn lands. */
-function resolveStageProvider(role: ModelRole): string | undefined {
+function resolveStageProvider(role: ModelRole, chatId?: string): string | undefined {
 	const settings = stores.settingsStore.readSettings();
-	return resolveWorkloadRoute(role, settings)?.model.provider ?? resolveRoleSpec(role, settings)?.provider;
+	return resolveWorkloadRoute(role, settings, chatId)?.model.provider;
 }
 
 function resolveWorkloadRoute(role: ModelRole, settings: ReturnType<typeof stores.settingsStore.readSettings>, chatId?: string) {
-	if (role !== "extractor" && role !== "auditor" && role !== "pdfReader") return undefined;
 	const chat = chatId ? stores.chatStore.getChat(chatId) : undefined;
+	const activeRole = chat ? sessionAgentRole(chat) : "teaching";
+	const active = chatId && (role === "pdfReader" || role === "visualMaker") ? liveAgentModel(chatId) : undefined;
 	return resolveAgentRoute({
-		role: role === "pdfReader" ? "vision" : "extractor", settings, studyMode: resolveStudyMode(chat ? chat.settings : settings?.general),
-		sessionModelOverride: role === "pdfReader" ? chat?.settings?.model : undefined,
-		legacyWorkload: role === "extractor" ? undefined : role,
+		role: role === "pdfReader" || role === "visualMaker" ? activeRole : "background",
+		settings, studyMode: resolveStudyMode(chat ? chat.settings : settings?.general),
+		sessionModelOverride: active ?? chat?.settings?.model, sessionReasoningOverride: active?.thinkingLevel ?? chat?.settings?.thinkingLevel,
 	});
 }
-
-const backgroundOutput = { readMaxOutputTokens: readOpenRouterMaxOutputTokens };
 
 function routedEngine(
 	route: ResolvedAgentRoute, background: boolean | (() => boolean),
 	lifecycle: SubscriptionDispatchLifecycle | undefined, slot: ModelSlotName,
-	output: Parameters<typeof piEngineForSpec>[4],
 ): PiEngine {
-	return withOpenRouterFailover(route, () => stores.settingsStore.readSettings()?.agentRouting,
-		(ref, fallback) => piEngineForSpec({ ...ref, thinkingLevel: route.thinkingLevel }, background,
-			fallback ? undefined : lifecycle, retentionForSlot(slot), output),
-		(ref) => providerKeyPresent(ref.provider) &&
-			(!(typeof background === "function" ? background() : background) || connectionBackgroundAllowed(ref.provider)));
+	return piEngineForSpec({ ...route.model, thinkingLevel: route.thinkingLevel, allowUnlistedOpenRouterModel: true }, background, lifecycle,
+		retentionForSlot(slot), { studyMode: route.studyMode, readMaxOutputTokens: readOpenRouterMaxOutputTokens });
 }
 
 function resolveEngine(role: ModelRole, chatId?: string): PiEngine | undefined {
-	const settings = stores.settingsStore.readSettings();
-	const route = resolveWorkloadRoute(role, settings, chatId);
-	if (route) return routedEngine(route, true, undefined, ROLE_SLOT[role], backgroundOutput);
-	const spec = resolveRoleSpec(role, settings);
-	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role]), backgroundOutput) : undefined;
+	const route = resolveWorkloadRoute(role, stores.settingsStore.readSettings(), chatId);
+	return route && routedEngine(route, true, undefined, role === "pdfReader" || role === "visualMaker" ? "vision" : "cheap");
 }
 
 function backgroundRoute(record: ChatRecord | null | undefined) {
 	const settings = stores.settingsStore.readSettings();
-	return resolveAgentRoute({ role: "background", settings, studyMode: resolveStudyMode(record ? record.settings : settings?.general), sessionModelOverride: record?.settings?.model });
+	return resolveAgentRoute({ role: "background", settings, studyMode: resolveStudyMode(record ? record.settings : settings?.general) });
 }
 
 function resolveCompactionEngine(record: ChatRecord): PiEngine | undefined {
 	const route = backgroundRoute(record);
 	if (!route || !connectionBackgroundAllowed(route.model.provider) || !providerKeyPresent(route.model.provider)) return undefined;
 	try {
-		return routedEngine(route, true, undefined, "cheap", backgroundOutput);
+		return routedEngine(route, true, undefined, "cheap");
 	} catch { return undefined; }
 }
 
@@ -369,7 +359,6 @@ export async function handleChatInput(
 	// resolution (jobs/extraction gate per-need on their own tiers).
 	const effective = effectiveSettings();
 	const routingSettings = stores.settingsStore.readSettings();
-	await restoreOpenRouterCatalog();
 	const route = resolveSessionAgentRoute(record, input, routingSettings);
 	if (!route) {
 		const envelope = modelsNotConfigured(["strong"]);
@@ -377,11 +366,7 @@ export async function handleChatInput(
 		return Response.json(envelope, { status: 503 });
 	}
 	const conversation = { ...route.model, thinkingLevel: route.thinkingLevel };
-	const teacherPin = routingSettings?.agentRouting?.teacher?.model;
-	const agentRoute: AgentRouteMetadata = {
-		role: route.role, model: route.model,
-		...(route.role === "teacher" && sameAgentModel(teacherPin, route.model) ? { showBadge: true as const } : {}),
-	};
+	const agentRoute: AgentRouteMetadata = { role: route.role, model: route.model };
 
 	// THE KEY-PRESENCE GATE (provider-key interlude, owner, 2026-09-25): a
 	// pinned model is not enough — its PROVIDER's key must be present, or
@@ -414,8 +399,7 @@ export async function handleChatInput(
 	// beginTurn, no liveness effects — and the record re-reads after
 	// because compaction appends the marker.
 	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
-	const studyMode = resolveStudyMode(record.settings);
-	const openRouterOutput = { studyMode, readMaxOutputTokens: readOpenRouterMaxOutputTokens };
+	const studyMode = route.studyMode;
 	let requestCycle: SubscriptionRequestCycle | undefined;
 	const tentativeSideIds = new Set<string>();
 	const admittedSideIds = new Set<string>();
@@ -428,7 +412,7 @@ export async function handleChatInput(
 	};
 	let conversationEngine: PiEngine;
 	try {
-		conversationEngine = routedEngine(route, () => callPurpose.background, lifecycle, route.role === "vision" ? "vision" : "strong", openRouterOutput);
+		conversationEngine = routedEngine(route, () => callPurpose.background, lifecycle, "strong");
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
 	if (conversationEngine.model.reasoning) agentRoute.reasoningEffort = conversationEngine.level;
@@ -549,7 +533,7 @@ export async function handleChatInput(
 			if (checkModel) {
 				const currentRoute = resolveSessionAgentRoute(record, input, stores.settingsStore.readSettings());
 				if (!currentRoute || JSON.stringify(currentRoute) !== capturedRoute) return false;
-				const checked = routedEngine(currentRoute, () => callPurpose.background, lifecycle, currentRoute.role === "vision" ? "vision" : "strong", openRouterOutput);
+				const checked = routedEngine(currentRoute, () => callPurpose.background, lifecycle, "strong");
 				if (submissionImagePolicyKey(checked) !== capturedPolicy || checked.level !== conversationEngine.level) return false;
 			}
 			assertPluginQuestionInputAllowed(record.messages, input);

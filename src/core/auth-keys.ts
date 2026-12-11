@@ -85,6 +85,12 @@ export interface AuthProviderInfo {
 	label: string;
 }
 
+export const GENZSHOP_PROVIDER = {
+	id: "genzshop", label: "GenZ Shop (DeepSeek)", envVar: "GENZSHOP_API_KEY",
+	baseUrl: "https://1gw.gwai.cloud",
+	models: ["deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"],
+} as const;
+
 /**
  * THE MODEL-PROVIDER KEY TABLE (provider-keys interlude, 2026-09-19):
  * every pi-ai provider that takes a PLAIN api-key env var — derived from
@@ -112,6 +118,7 @@ export const AUTH_PROVIDER_KEYS: readonly AuthProviderInfo[] = [
 	{ id: "cerebras", envVar: "CEREBRAS_API_KEY", label: "Cerebras" },
 	{ id: "deepseek", envVar: "DEEPSEEK_API_KEY", label: "DeepSeek" },
 	{ id: "fireworks", envVar: "FIREWORKS_API_KEY", label: "Fireworks" },
+	{ id: GENZSHOP_PROVIDER.id, envVar: GENZSHOP_PROVIDER.envVar, label: GENZSHOP_PROVIDER.label },
 	{ id: "google", envVar: "GEMINI_API_KEY", label: "Google" },
 	{ id: "groq", envVar: "GROQ_API_KEY", label: "Groq" },
 	{ id: "huggingface", envVar: "HF_TOKEN", label: "Hugging Face" },

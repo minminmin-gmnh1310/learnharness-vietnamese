@@ -888,10 +888,10 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	/** Configured provider id for a role (read without triggering catalog/engine
 	 *  resolution) so readiness checks validate configuration and provider keys
 	 *  BEFORE attempting engine construction. */
-	stageProvider?: (role: ModelRole) => string | undefined;
+	stageProvider?: (role: ModelRole, chatId?: string) => string | undefined;
 	/** Optional async preflight hook (e.g., refreshing subscription model
 	 *  catalogs) run before readiness validation. */
-	prepareStages?: (roles?: readonly ("extractor" | "auditor")[]) => Promise<void> | undefined;
+	prepareStages?: (roles?: readonly ("extractor" | "auditor")[], chatId?: string) => Promise<void> | undefined;
 }
 
 export type StartChatExtractionResult =
@@ -1042,12 +1042,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 *  found unset (test values count as configured — they ARE engines),
 	 *  and whether a configured stage's provider key is gone (provider-key
 	 *  interlude, 2026-09-25) — both refuse BEFORE any batch runs. */
-	function refuseIfStagesUnready(needed: readonly ("extractor" | "auditor")[] = ["extractor", "auditor"]): void {
+	function refuseIfStagesUnready(needed: readonly ("extractor" | "auditor")[] = ["extractor", "auditor"], chatId?: string): void {
 		const roles = needed.map((role) => [role, deps[role]] as const);
 		if (deps.stageProvider) {
 			// 1. Configuration check (direct test override wins over stageProvider).
 			const configured: [ModelRole, PiEngine | undefined, string | undefined][] = roles.map(
-				([role, override]) => [role, override, override ? override.model.provider : deps.stageProvider!(role)],
+				([role, override]) => [role, override, override ? override.model.provider : deps.stageProvider!(role, chatId)],
 			);
 			const missing = new Set<ModelSlotName>();
 			for (const [role, , provider] of configured) {
@@ -1070,7 +1070,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				if (override) continue;
 				let resolved: PiEngine | undefined;
 				try {
-					resolved = stageEngine(role, undefined);
+					resolved = stageEngine(role, undefined, chatId);
 				} catch (err) {
 					console.error(`[extraction] stage ${role} engine unavailable:`, err);
 					throw new ExtractionStageUnavailableError(role, provider, { cause: err });
@@ -1083,7 +1083,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		}
 		const stages: [ModelRole, PiEngine | undefined][] = roles.map(([role, override]) => {
 			try {
-				return [role, stageEngine(role, override)];
+				return [role, stageEngine(role, override, chatId)];
 			} catch (err) {
 				console.error(`[extraction] stage ${role} engine unavailable:`, err);
 				throw new ExtractionStageUnavailableError(role, undefined, { cause: err });
@@ -1508,7 +1508,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// Catalog hydration can await the provider connection. Hold source
 			// exclusion and expose a cancellable queued row throughout that wait,
 			// so existing abort and deletion guards see the same activity.
-			const preparation = deps.prepareStages?.();
+			const preparation = deps.prepareStages?.(undefined, chatId);
 			if (preparation) {
 				setPhase(chatId, "queued", "chat");
 				preparing = runningExtractions.get(chatId)!;
@@ -1520,7 +1520,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				covered = readCoverage(record);
 				if (covered.uncovered.length === 0) return { status: "nothing_uncovered" };
 			}
-			refuseIfStagesUnready();
+			refuseIfStagesUnready(undefined, chatId);
 			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
 			const batches = batchRuns(covered.slots, covered.uncovered, chunkTokens);
 			if (batches.length === 0) return { status: "nothing_uncovered" };

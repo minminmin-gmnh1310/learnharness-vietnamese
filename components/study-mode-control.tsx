@@ -2,7 +2,7 @@
 
 import { isStudyMode, STUDY_MODES, type StudyMode } from "@/src/core";
 
-const LABELS: Record<StudyMode, string> = {
+export const STUDY_MODE_LABELS: Record<StudyMode, string> = {
 	fast: "Học nhanh",
 	balanced: "Học cân bằng",
 	deep: "Học sâu",
@@ -26,7 +26,7 @@ export function StudyModeSelect({ value, onChange, disabled, label = "Chế đ�
 			}}
 			className="rounded-md border border-border/60 bg-background px-2 py-0.5 text-xs text-foreground disabled:opacity-50"
 		>
-			{STUDY_MODES.map((mode) => <option key={mode} value={mode}>{LABELS[mode]}</option>)}
+			{STUDY_MODES.map((mode) => <option key={mode} value={mode}>{STUDY_MODE_LABELS[mode]}</option>)}
 		</select>
 	);
 }
@@ -43,7 +43,7 @@ export function StudyModeSegments({ value, onChange, disabled }: StudyModeContro
 					onClick={() => onChange(mode)}
 					className={`whitespace-nowrap rounded-sm px-2 py-0.5 text-[11px] transition-colors disabled:opacity-50 ${value === mode ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"}`}
 				>
-					{LABELS[mode]}
+					{STUDY_MODE_LABELS[mode]}
 				</button>
 			))}
 		</div>

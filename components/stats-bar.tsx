@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type StudyMode, type StudyAgentRole, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -51,6 +51,8 @@ export function StatsBar({
 	leadingSlot,
 	onModelChange,
 	portalHostRef,
+	studyMode,
+	role,
 }: {
 	turns: TurnUsage[];
 	contextTokens?: number | null;
@@ -61,6 +63,8 @@ export function StatsBar({
 	 *  record; absent on the draft surfaces, where it binds the strong
 	 *  slot (the new-session default). */
 	chatId?: string;
+	studyMode?: StudyMode;
+	role?: Exclude<StudyAgentRole, "background">;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
 	/** In a session, the unclipped page body keeps the panel in the same
@@ -217,7 +221,7 @@ export function StatsBar({
 			{/* The model + thinking control — one controller for the conversation
 			    agents (prober/teacher); the record's `turns` above still folds
 			    the ACTUAL models billed, regardless of what the picker says. */}
-			<ModelControl chatId={chatId} onModelChange={modelChanged} />
+			<ModelControl chatId={chatId} mode={studyMode} role={role} onModelChange={modelChanged} />
 		</div>
 	);
 }

@@ -1,18 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { resolveAgentRoute, resolveStudyMode, STUDY_MODE_REASONING, type AgentRouteSettings, type ChatSettings, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type RoutingReasoningEffort, type UserSettings } from "@/src/core";
+import { resolveAgentRoute, resolveStudyMode, STUDY_ROLE_EFFORTS, type ChatRecord, type ChatSettings, type ModelCatalogEntry, type ModelCatalogResponse, type RoutingReasoningEffort, type StudyMode, type StudyAgentRole, type StudyModelSlot } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
-import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { ModelPickerPill } from "@/components/model-picker-pill";
 import { StudyModeSelect } from "@/components/study-mode-control";
 import { Hint } from "@/components/ui/hint";
-import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
+import { notifySettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
 import { THINKING_LABEL } from "@/components/thinking-default";
@@ -25,27 +24,14 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
 	return new Map(catalog.models.flatMap((m) => m.contextWindow === null ? [] : [[`${m.provider}:${m.id}`, m.contextWindow] as const]));
 }
 
-/**
- * THE CONVERSATION MODEL CONTROL — dual-bound (owner, per-session models,
- * 2026-09-28). WITH a chatId (the in-session stats bar): the pills bind
- * THE SESSION'S OWN record — reads GET /api/chats/:id (its settings field;
- * a legacy unstamped record falls back to the strong slot's display,
- * exactly what the engine resolves), writes PUT /api/chats/:id/settings
- * (validated + level-clamped server-side). The session owns its model +
- * thinking level from birth; the strong slot never reaches it again.
- *
- * WITHOUT a chatId (the draft surfaces — home + /chat/new): the pills
- * bind the STRONG SLOT (reads the raw models section, GET /api/settings;
- * writes PUT /api/settings/models via composeSlotModel — the same seam
- * the settings Agent section and the SetupDialog write): picking there IS
- * changing the new-session default. Unpicked reads "—" (the
- * no-factory-fallback language: the UI never presents a default model).
- */
-export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
+/** Drafts edit the selected role's default. Open sessions can pin their own model and effort. */
+export function ModelControl({ chatId, onModelChange, mode, role }: {
+	chatId?: string;
+	onModelChange?: (model: string | undefined) => void;
+	mode?: StudyMode;
+	role?: Exclude<StudyAgentRole, "background">;
+}) {
 	const { catalog, refresh } = useModelCatalog();
-	const [models, setModels] = useState<ModelsSettings | undefined>();
-	// A successful read with no settings is a legacy session; undefined
-	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings; kind?: string }>();
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -55,64 +41,29 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
 
-	// The record read — BOTH mount and the cross-surface signal land
-	// here (fix wave: another surface's models write re-reads into the
-	// pill live; own writes also notify, and the refetch is idempotent).
-	// Dual-bound: chat mode reads BOTH the session record (the source of
-	// truth) and the models section (the display fallback for a legacy
-	// unstamped session — exactly what the engine resolves); draft mode
-	// reads the models section alone.
 	const readRecord = useCallback(() => {
-		if (chatId) {
-			const version = sessionVersion.current;
-			fetch(`/api/chats/${chatId}`)
-				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings; kind?: string }>; })
-				.then((body) => {
-					if (!savingSessionRef.current && version === sessionVersion.current) setSession({ settings: body.settings, kind: body.kind });
-				})
-				.catch(() => {
-					/* same read-only posture as a models-section failure */
-				});
-		}
-		fetch("/api/settings")
-			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
-			.then((body) => setModels(body.settings?.models ?? undefined))
-			.catch(() => {
-				/* the record fetch failing leaves the control read-only
-				   ("—" triggers, closed menus) — same posture as a
-				   catalog failure */
-			});
+		if (!chatId) return;
+		const version = sessionVersion.current;
+		fetch(`/api/chats/${chatId}`)
+			.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<ChatRecord>; })
+			.then((body) => {
+				if (!savingSessionRef.current && version === sessionVersion.current) {
+					setSession({ settings: body.settings, kind: body.kind });
+				}
+			})
+			.catch(() => {});
 	}, [chatId]);
+	useEffect(() => { readRecord(); }, [readRecord]);
 
-	useEffect(() => {
-		readRecord();
-	}, [readRecord]);
-
-	useSettingsSaved((section) => {
-		if (section === "models") readRecord();
-	});
-
-	// Dual-bound truth: chat mode displays the session's own record,
-	// falling back to Strong only for a successfully read legacy unstamped
-	// session — EXACTLY what resolveConversationSpec runs. An unresolved or
-	// failed record read must not report a provisional global preference as
-	// this session's identity (including to the Send guard). Draft mode is
-	// the strong slot itself.
-	const strong = models?.strong;
-	const routing = catalog?.agentRouting;
-	const studyMode = resolveStudyMode(session?.settings);
-	const sessionRole = session?.kind === "practice" ? "verifier" : "teacher";
-	const route = session ? resolveAgentRoute({
-		role: sessionRole, studyMode, settings: { version: 1, models, agentRouting: routing },
-		sessionModelOverride: session.settings?.model, sessionReasoningOverride: session.settings?.thinkingLevel,
+	const matrix = catalog?.studyModels;
+	const studyMode = chatId ? resolveStudyMode(session?.settings) : mode ?? catalog?.defaultStudyMode ?? "balanced";
+	const sessionRole = role ?? (session?.kind === "practice" ? "practice" : "probing");
+	const slot = matrix?.[studyMode]?.[sessionRole];
+	const route = (!chatId || session) ? resolveAgentRoute({
+		role: sessionRole, studyMode, settings: { studyModels: matrix },
+		sessionModelOverride: session?.settings?.model, sessionReasoningOverride: session?.settings?.thinkingLevel,
 	}) : undefined;
-	const routedTeacher = routing?.teacher?.model;
-	const override: ChatSettings | undefined = chatId
-		? session ? {
-				model: route?.model,
-				thinkingLevel: session.settings?.thinkingLevel,
-			} : undefined
-		: { model: routedTeacher ?? strong?.model, thinkingLevel: routing?.teacher?.reasoningEffort };
+	const override = { model: route?.model, thinkingLevel: session?.settings?.thinkingLevel };
 	const effectiveId = override?.model?.id;
 	const effectiveProvider = override?.model?.provider;
 	useEffect(() => {
@@ -123,8 +74,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		(m) => m.id === effectiveId && m.provider === effectiveProvider,
 	);
 	const levels = entry?.supportedLevels ?? [];
-	const preference = storedLevel ?? routing?.[sessionRole]?.reasoningEffort ?? routing?.teacher?.reasoningEffort ?? "auto";
-	const effectiveLevel = chatId ? route?.thinkingLevel : preference === "auto" ? STUDY_MODE_REASONING[studyMode] : preference;
+	const preference = storedLevel ?? slot?.reasoningEffort;
+	const effectiveLevel = route?.thinkingLevel;
 
 	// The intuitive dropdown contract (owner, stats-control round 1): any
 	// click outside the open menu — or an Esc keypress — closes it. The
@@ -151,44 +102,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		};
 	}, [open, interactions]);
 
-	// One write seam: composeSlotModel preserves the cheap/vision siblings
-	// (replace-whole-section discipline) and the per-field independence of
-	// model + thinkingLevel within the strong slot.
-	const save = useCallback(
-		async (next: ModelsSettings) => {
-			setError(null);
-			try {
-				const res = await fetch("/api/settings/models", {
-					method: "PUT",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(next),
-				});
-				if (!res.ok) {
-					const body = (await res.json().catch(() => ({}))) as { error?: string };
-					setError(body.error ?? `settings rejected (${res.status})`);
-					return;
-				}
-				// Server truth, never the request body (fix wave): a pick
-				// that rides an unsupported level lands CLAMPED in the record
-				// — the pill must show the stored value in this interaction.
-				const stored = (
-					(await res.json().catch(() => null)) as { settings?: UserSettings } | null
-				)?.settings?.models;
-				setModels(stored ?? next);
-				setOpen(null);
-				notifySettingsSaved("models");
-			} catch {
-				setError("Could not reach the server — try again.");
-			}
-		},
-		[],
-	);
-
-	// The session write seam (chat mode): PUT the per-chat settings route
-	// — validated + level-clamped server-side; the response is the stored
-	// truth (a pick riding an unsupported level lands CLAMPED — the pill
-	// shows the stored value). No notifySettingsSaved: the write touches
-	// one session's record, not the slots — no other surface reads it.
+	// The session settings response carries the server-clamped effort.
 	const saveChat = useCallback(
 		async (next: ChatSettings, payload: ChatSettings = next) => {
 			if (savingSessionRef.current) return;
@@ -221,38 +135,34 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		[chatId],
 	);
 
-	const saveTeacherRoute = useCallback(async (change: AgentRouteSettings) => {
+	const saveDraft = useCallback(async (next: StudyModelSlot) => {
 		setError(null);
 		try {
-			const response = await fetch("/api/settings/agentRouting", {
+			const response = await fetch("/api/settings/studyModels", {
 				method: "PUT", headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ ...routing, teacher: { ...routing?.teacher, ...change } }),
+				body: JSON.stringify({ ...matrix, [studyMode]: { ...matrix?.[studyMode], [sessionRole]: next } }),
 			});
-			if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Không lưu được định tuyến.");
-			notifySettingsSaved("agentRouting");
+			if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Không lưu được cấu hình mô hình.");
+			notifySettingsSaved("studyModels");
 			setOpen(null);
 		} catch (error) {
-			setError(error instanceof Error ? error.message : "Không lưu được định tuyến.");
+			setError(error instanceof Error ? error.message : "Không lưu được cấu hình mô hình.");
 		}
-	}, [routing]);
+	}, [matrix, studyMode, sessionRole]);
 
-	const apply = useCallback(
-		(provider: string, id: string) => {
-			if (chatId) {
-				if (!session) return;
-				void saveChat({ ...session.settings, model: { provider, id } });
-			} else if (routing?.teacher?.model) {
-				void saveTeacherRoute({ model: { provider, id } });
-			} else {
-				void save(composeSlotModel(models, "strong", provider, id, strong?.thinkingLevel ?? ""));
-			}
-		},
-		[chatId, models, routing, save, saveChat, saveTeacherRoute, session, strong?.thinkingLevel],
-	);
+	const defaultEffort = STUDY_ROLE_EFFORTS[studyMode][sessionRole];
+	const apply = useCallback((provider: string, id: string) => {
+		if (chatId) {
+			if (session) void saveChat({ ...session.settings, model: { provider, id } });
+		} else {
+			void saveDraft({ provider, model: id, reasoningEffort: slot?.reasoningEffort ?? defaultEffort });
+		}
+	}, [chatId, saveChat, saveDraft, session, slot?.reasoningEffort, defaultEffort]);
+
 	const applyThinking = useCallback((level: RoutingReasoningEffort | undefined) => {
 		if (chatId && session) void saveChat({ ...session.settings, thinkingLevel: level });
-		else if (!chatId) void saveTeacherRoute({ reasoningEffort: level });
-	}, [chatId, saveChat, saveTeacherRoute, session]);
+		else if (!chatId && slot) void saveDraft({ ...slot, reasoningEffort: !level || level === "auto" ? defaultEffort : level });
+	}, [chatId, saveChat, saveDraft, session, slot, defaultEffort]);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
 	// universal command convention); Shift+Tab cycles the thinking level
@@ -297,7 +207,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
 			{chatId && session && (
 				<StudyModeSelect
-					value={resolveStudyMode(session.settings)}
+					value={studyMode}
 					disabled={savingSession}
 					onChange={(studyMode) => void saveChat({ ...session.settings, studyMode })}
 				/>
@@ -354,9 +264,12 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
 				>
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
+					{chatId && session?.settings?.model && (
+						<button type="button" className="rounded-md px-2 py-1.5 text-left hover:bg-accent"
+							onClick={() => void saveChat({ ...session.settings, model: undefined })}>Dùng mô hình theo vai trò</button>
+					)}
 					<ModelMenuList
 						models={catalog?.models}
-						openrouterFreeOnly={routing?.openrouterFreeOnly}
 						effectiveId={effectiveId}
 						effectiveProvider={effectiveProvider}
 						onPick={pickModel}
@@ -365,7 +278,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 								? "No models — add a provider key in Providers"
 								: chatId
 									? "This session's model"
-									: "Strong tier — the default for new sessions"
+									: "Mô hình mặc định cho vai trò trong chế độ học đang chọn"
 						}
 					/>
 				</MenuShell>
@@ -383,7 +296,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					</button>
 					{chatId && storedLevel !== undefined && (
 						<button type="button" className="rounded-md px-2 py-1.5 text-left hover:bg-accent" onClick={() => applyThinking(undefined)}>
-							Theo định tuyến
+							Theo cấu hình vai trò
 						</button>
 					)}
 					<ThinkingMenuList

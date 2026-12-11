@@ -295,6 +295,10 @@ export async function runPdfReaderAgent(
 									(hits.length > cap.length ? `\n\n[${hits.length - cap.length} more hits — narrow the query.]` : "");
 						toolResults.push(toolText(call.id, call.name, body));
 					} else if (call.name === "pdf_render") {
+						if (!engine.model.input.includes("image")) {
+							toolResults.push(toolText(call.id, call.name, "Mô hình của vai trò hiện tại không hỗ trợ ảnh PDF. Hãy dùng phần văn bản nếu có và báo rõ giới hạn này."));
+							continue;
+						}
 						const spec = String(args.pages ?? "1");
 						const dpi = numOr(args.dpi, 150);
 						const wanted = specNumbers(spec, RENDER_BATCH_CAP);

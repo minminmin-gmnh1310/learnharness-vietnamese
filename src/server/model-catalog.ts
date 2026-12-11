@@ -20,9 +20,10 @@
 import { clampThinkingLevel, getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { piModels } from "../agent/models.ts";
+import { manualOpenRouterModel, piModels } from "../agent/models.ts";
 import { customProviderAvailable } from "./custom-provider.ts";
-import { currentOpenRouterCatalog } from "./openrouter-catalog.ts";
+import { resolveAgentRoute } from "../core/agent-routing.ts";
+import { resolveStudyMode } from "../core/settings-resolution.ts";
 import { chatGPTConnected, chatGPTModel, chatGPTModels, chatGPTStatus, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
@@ -43,7 +44,7 @@ import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
-import { AGENT_ROUTING_ROLES, isMappedModelId, sameAgentModel, type AgentModelRef, type AgentRoutingSettings, type UserSettings } from "../core/settings.ts";
+import { STUDY_AGENT_ROLES, STUDY_MODES, isMappedModelId, type AgentModelRef, type StudyModelsSettings, type UserSettings } from "../core/settings.ts";
 import type {
 	CatalogDefaults,
 	CatalogProvider,
@@ -54,7 +55,7 @@ import type {
 } from "../core/contracts/models.ts";
 import type { ModelCatalogHttpResponse } from "../core/contracts/model-catalog-http.ts";
 import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolution.ts";
-import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
+import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER, GENZSHOP_PROVIDER } from "../core/auth-keys.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import {
@@ -93,10 +94,11 @@ export function catalogDefaultsFor(
 	};
 }
 
-/** The conversation agents' resolved default — what a settings-less chat
- *  runs: the strong slot, i.e. the birth-default for new sessions. */
+/** Default teaching model for the configured study mode. */
 export function catalogDefaults(): CatalogDefaults | null {
-	return catalogDefaultsFor(effectiveSettings().models.strong);
+	const settings = settingsStore.readSettings();
+	const route = resolveAgentRoute({ role: "teaching", studyMode: resolveStudyMode(settings?.general), settings });
+	return route ? { model: route.model, thinkingLevel: route.thinkingLevel } : null;
 }
 
 /** Project the resolved per-role specs to the client DTO (pure — the
@@ -119,30 +121,32 @@ export function rolePinsFor(
 	return pins;
 }
 
-/** The background roles' RESOLVED pins: the user's agent-models
- *  override → tier slot → nothing — the same resolution the agent wiring
- *  uses (src/server/stores.ts effectiveSettings), so the caption can
- *  never drift from what actually runs. */
+/** Project the active default mode onto the plugin catalog’s worker role IDs. */
 export function catalogRolePins(): RolePins {
-	return rolePinsFor(effectiveSettings().agent.models);
+	const settings = settingsStore.readSettings();
+	const studyMode = resolveStudyMode(settings?.general);
+	const background = resolveAgentRoute({ role: "background", studyMode, settings });
+	const teaching = resolveAgentRoute({ role: "teaching", studyMode, settings });
+	return rolePinsFor(Object.fromEntries(BACKGROUND_MODEL_ROLES.map((role) => {
+		const route = role === "sideQuestion" ? teaching : background;
+		return [role, route && { ...route.model, thinkingLevel: route.thinkingLevel }];
+	})) as Parameters<typeof rolePinsFor>[0]);
 }
 
-/** The three slot tiers' RESOLVED pins — effectiveSettings().models
- *  verbatim: the same resolution the engine wiring uses, so the Models
- *  settings page's captions cannot drift from what actually runs. NULL
- *  per tier that holds no model. */
+/** Keep the SDK slot IDs mapped to the current defaults for older plugins. */
 export function catalogSlots(): SlotPins {
-	const slots = effectiveSettings().models;
+	const settings = settingsStore.readSettings();
+	const studyMode = resolveStudyMode(settings?.general);
+	const roles = { strong: "teaching", cheap: "background", vision: "teaching" } as const;
 	const pins = {} as SlotPins;
-	for (const name of ["strong", "cheap", "vision"] as const) {
-		const slot: EffectiveSlot | null = slots[name];
-		pins[name] = slot
-			? {
-					model: { provider: slot.provider, id: slot.id },
-					...(slot.thinkingLevel !== undefined ? { thinkingLevel: slot.thinkingLevel } : {}),
-					...(slot.cacheRetention !== undefined ? { cacheRetention: slot.cacheRetention } : {}),
-				}
-			: null;
+	for (const name of MODEL_SLOTS) {
+		const route = resolveAgentRoute({ role: roles[name], studyMode, settings });
+		const cacheRetention = settings?.models?.[name]?.cacheRetention;
+		pins[name] = route ? {
+			model: route.model,
+			thinkingLevel: route.thinkingLevel,
+			...(cacheRetention !== undefined ? { cacheRetention } : {}),
+		} : null;
 	}
 	return pins;
 }
@@ -185,7 +189,7 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		reasoning: model.reasoning,
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(model),
-		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
+		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === CUSTOM_PROVIDER.id || model.provider === GENZSHOP_PROVIDER.id ? null : {
 			input: model.cost.input,
 			output: model.cost.output,
 			cacheRead: model.cost.cacheRead,
@@ -223,11 +227,21 @@ export function catalogContextLimits(): Map<string, number> {
  *  pins (the settings UI's per-role default captions). */
 export function modelCatalog(): ModelCatalogResponse {
 	const keyed = keyedProviderIds();
+	const settings = settingsStore.readSettings();
+	const openRouterIds = new Set(STUDY_MODES.flatMap((mode) => STUDY_AGENT_ROLES.flatMap((role) => {
+		const slot = settings?.studyModels?.[mode]?.[role];
+		return slot?.provider === "openrouter" ? [slot.model] : [];
+	})));
 	const models = piModels()
 		.getProviders()
 		.filter((p) => keyed.has(p.id))
 		.flatMap((p) => piModels().getModels(p.id))
 		.map(toModelDto)
+		.concat(keyed.has("openrouter") ? [...openRouterIds].flatMap((id) => {
+			if (piModels().getModel("openrouter", id)) return [];
+			const model = manualOpenRouterModel(id);
+			return model ? [{ ...toModelDto(model), cost: null, contextWindow: null }] : [];
+		}) : [])
 		.sort((a, b) => (a.provider === b.provider ? a.id.localeCompare(b.id) : a.provider.localeCompare(b.provider)))
 		.concat([...chatGPTModels(), ...nativeSubscriptionModels()].map(toModelDto));
 	return {
@@ -242,22 +256,15 @@ export function modelCatalog(): ModelCatalogResponse {
 /** App-only projection. Plugin inference keeps the last-known catalog's public shape. */
 export function modelCatalogHttp(): ModelCatalogHttpResponse {
 	const catalog = modelCatalog();
-	const verified = new Map(currentOpenRouterCatalog().models.map((model) => [model.id, model]));
 	const catalogError = chatGPTStatus().catalogError;
 	const settings = settingsStore.readSettings();
-	const agentRouting = settings?.agentRouting;
 	const routingModels = settings?.claudeCode?.enabled && !catalog.providers.some(({ id, keyPresent }) => id === CLAUDE_CODE_PROVIDER && keyPresent)
 		? piModels().getModels(CLAUDE_CODE_PROVIDER).map(toModelDto) : undefined;
 	return {
-		...(agentRouting ? { agentRouting } : {}),
-		...(routingModels?.length ? { routingModels } : {}),
 		...catalog,
-		models: catalog.models.map((model) => {
-			const entry = model.provider === "openrouter" ? verified.get(model.id) : undefined;
-			if (!entry) return model;
-			const { supportsTools, supportsReasoning, supportsVision } = entry;
-			return { ...model, openrouterFree: { supportsTools, supportsReasoning, supportsVision } };
-		}),
+		studyModels: settings?.studyModels,
+		defaultStudyMode: resolveStudyMode(settings?.general),
+		...(routingModels?.length ? { routingModels } : {}),
 		providers: catalog.providers.map((provider) => provider.id === "chatgpt" && catalogError
 			? { ...provider, catalogError }
 			: provider),
@@ -275,14 +282,17 @@ export type SettingsValidation =
  *  - thinkingLevel: must be in the resolved model's supported list —
  *    the model the picker writes against (settings.model, else config's
  *    prober/teacher pin; one controller, so the two specs share it). */
-export function validateChatSettings(settings: ChatSettings): SettingsValidation {
+export function validateChatSettings(settings: ChatSettings, savedModel?: AgentModelRef): SettingsValidation {
 	const providers = connectionProviderIds();
 	if (settings.model) {
 		const { provider, id } = settings.model;
 		if (!providers.includes(provider)) {
 			return { ok: false, error: `Unknown provider "${provider}" — configured: ${providers.join(", ")}` };
 		}
-		if (!connectionModel(provider, id)) {
+		const saved = savedModel?.provider === provider && savedModel.id === id;
+		const manual = provider === "openrouter" && manualOpenRouterModel(id)
+			&& (saved || modelCatalog().models.some((model) => model.provider === provider && model.id === id));
+		if (!connectionModel(provider, id) && !manual) {
 			return { ok: false, error: `No model "${id}" in the ${provider} catalog` };
 		}
 	}
@@ -295,46 +305,38 @@ export function validateChatSettings(settings: ChatSettings): SettingsValidation
 	return { ok: true };
 }
 
-export function prepareAgentRoutingSettings(settings: AgentRoutingSettings, record: UserSettings):
+export function prepareStudyModelSettings(settings: StudyModelsSettings, record: UserSettings):
 	{ ok: true; settings: UserSettings } | { ok: false; error: string } {
-	const next = { ...record, agentRouting: settings };
-	function validate(ref: AgentModelRef, vision: boolean): string | undefined {
-		const model = ref.provider === CLAUDE_CODE_PROVIDER && record.claudeCode?.enabled
-			? piModels().getModel(ref.provider, ref.id) : connectionModel(ref.provider, ref.id);
-		if (model) {
-			return vision && !model.input.includes("image") ? "Vai trò đọc ảnh cần mô hình hỗ trợ ảnh." : undefined;
-		}
-		if (!isMappedModelId(ref.id)) return "Không tìm thấy mô hình đã chọn trong danh mục.";
-		if (ref.provider === CLAUDE_CODE_PROVIDER && next.claudeCode?.enabled) {
-			const manualModels = [...new Set([...(next.claudeCode.manualModels ?? []), ref.id])];
+	const next = { ...record, studyModels: settings };
+	function validate(ref: AgentModelRef): string | undefined {
+		const cliEnabled = ref.provider === CLAUDE_CODE_PROVIDER && record.claudeCode?.enabled;
+		const model = cliEnabled ? piModels().getModel(ref.provider, ref.id) : connectionModel(ref.provider, ref.id);
+		if (model) return;
+		if (!isMappedModelId(ref.id)) return "ID mô hình không hợp lệ.";
+		if (cliEnabled) {
+			const manualModels = [...new Set([...(next.claudeCode?.manualModels ?? []), ref.id])];
 			next.claudeCode = { ...next.claudeCode, manualModels };
 		} else if (ref.provider === CUSTOM_PROVIDER.id && next.customProvider && customProviderAvailable()) {
 			const { models = [], manualModels = [] } = next.customProvider;
 			if (models.some(({ id }) => id === ref.id)) return;
 			if (models.length >= 10_000) return "Danh sách mô hình tùy chỉnh đã đạt giới hạn.";
-			// A route-entered ID opts into attempting images, as the proxy
-			// engine already does for explicitly selected custom models.
 			next.customProvider = {
 				...next.customProvider, models: [...models, { id: ref.id, image: true }],
 				manualModels: [...new Set([...manualModels, ref.id])],
 			};
-		} else {
+		} else if (ref.provider === GENZSHOP_PROVIDER.id && providerKeyPresent(ref.provider)) {
+			const manualModels = [...new Set([...(next.genzshop?.manualModels ?? []), ref.id])];
+			next.genzshop = { manualModels };
+		} else if (ref.provider !== "openrouter" || !providerKeyPresent(ref.provider)) {
 			return "Không tìm thấy mô hình đã chọn trong danh mục.";
 		}
 	}
-	const previous = record.agentRouting;
-	if (settings.baseline && !sameAgentModel(settings.baseline, previous?.baseline)) {
-		const error = validate(settings.baseline, false);
-		if (error) return { ok: false, error };
-	}
-	for (const role of AGENT_ROUTING_ROLES) {
-		const current = settings[role];
-		const saved = previous?.[role];
-		const pins = [current?.model, ...(current?.fallbacks ?? [])];
-		const previousPins = [saved?.model, ...(saved?.fallbacks ?? [])];
-		for (const ref of pins) {
-			if (!ref || previousPins.some((prior) => sameAgentModel(ref, prior))) continue;
-			const error = validate(ref, role === "vision");
+	for (const mode of STUDY_MODES) {
+		for (const role of STUDY_AGENT_ROLES) {
+			const slot = settings[mode]?.[role];
+			const saved = record.studyModels?.[mode]?.[role];
+			if (!slot || (slot.provider === saved?.provider && slot.model === saved.model)) continue;
+			const error = validate({ provider: slot.provider, id: slot.model });
 			if (error) return { ok: false, error };
 		}
 	}
@@ -398,9 +400,9 @@ export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
 	const out: ModelsSettings = {};
 	for (const name of MODEL_SLOTS) {
 		const slot = settings[name];
-		if (!slot?.model) continue;
+		if (!slot) continue;
 		out[name] =
-			slot.thinkingLevel !== undefined
+			slot.model && slot.thinkingLevel !== undefined
 				? {
 						...slot,
 						thinkingLevel: clampLevelFor(slot.model.provider, slot.model.id, slot.thinkingLevel),

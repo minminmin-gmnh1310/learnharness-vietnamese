@@ -10,7 +10,7 @@ process.env.LH_AUTH_FILE = join(testData, "auth.json");
 after(() => rmSync(testData, { recursive: true, force: true }));
 const { SETTINGS_FILE } = await import("../config.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
-const { AGENT_ROUTING_ROLES, sanitizeUserSettings, providerKeyMissing } = await import("../src/core/settings.ts");
+const { applyStudyModel, sanitizeUserSettings, providerKeyMissing } = await import("../src/core/settings.ts");
 const { parseClaudeCodeSettingsBody } = await import("../src/server/settings-body.ts");
 const { claudeCodeAvailable, claudeCodeEnabled } = await import("../src/server/claude-code-config.ts");
 const { claudeCodeInstallationResponse } = await import("../src/server/claude-code.ts");
@@ -44,21 +44,21 @@ async function save(body: unknown) {
 		{ params: Promise.resolve({ section: "claudeCode" }) });
 }
 
-test("routing can save an unlisted exact ID for Claude CLI and the configured proxy in Baseline and all roles", async (t) => {
+test("routing can save an unlisted exact ID for Claude CLI and the configured proxy in all study mode roles", async (t) => {
 	setup(t);
 	writeFileSync(process.env.LH_AUTH_FILE!, "{}");
 	writeSettings({ version: 1, claudeCode: { enabled: true },
 		customProvider: authorizeFixture({ baseUrl: "http://proxy.test/v1", authMode: "keyless", models: [{ id: "text-only" }] }) });
-	const put = (body: unknown) => PUT(new Request("http://test/api/settings/agentRouting", {
+	const put = (body: unknown) => PUT(new Request("http://test/api/settings/studyModels", {
 		method: "PUT", body: JSON.stringify(body),
-	}), { params: Promise.resolve({ section: "agentRouting" }) });
+	}), { params: Promise.resolve({ section: "studyModels" }) });
 	const id = "proxy/deepseek-r1:exact";
 	for (const provider of ["claude-code", "custom"]) {
 		const model = { provider, id };
-		const pins = Object.fromEntries(AGENT_ROUTING_ROLES.map((role) => [role, { model }]));
-		const response = await put({ baseline: model, ...pins });
+		const pins = applyStudyModel(model);
+		const response = await put(pins);
 		assert.equal(response.status, 200, await response.clone().text());
-		assert.deepEqual(readSettings()?.agentRouting, { baseline: model, ...pins });
+		assert.deepEqual(readSettings()?.studyModels, pins);
 		assert.ok(modelCatalog().models.some((entry) => entry.id === id && entry.provider === provider));
 		const engine = piEngineForSpec(model);
 		assert.equal(engine.model.provider, provider);
@@ -70,9 +70,9 @@ test("routing can save an unlisted exact ID for Claude CLI and the configured pr
 	assert.equal(args[args.indexOf("--model") + 1], id);
 	const proxy = piEngineForSpec({ provider: "custom", id });
 	assert.equal(proxy.model.baseUrl, "http://proxy.test/v1");
-	assert.equal((await put({ teacher: { model: { provider: "openrouter", id } } })).status, 400);
-	assert.equal((await put({ baseline: { provider: "claude-code", id: "--effort" } })).status, 400);
-	assert.equal((await put({ vision: { model: { provider: "custom", id: "text-only" } } })).status, 400);
+	assert.equal((await put(applyStudyModel({ provider: "not-configured", id }))).status, 400);
+	assert.equal((await put(applyStudyModel({ provider: "claude-code", id: "--effort" }))).status, 400);
+	assert.equal((await put(applyStudyModel({ provider: "custom", id: "text-only" }))).status, 200);
 	assert.equal((await put({})).status, 200);
 	assert.equal((await save({ enabled: false })).status, 200);
 	assert.equal((await save({ enabled: true })).status, 200);

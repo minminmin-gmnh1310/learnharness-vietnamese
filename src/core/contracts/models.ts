@@ -7,7 +7,6 @@
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { BackgroundModelRole, ModelSlotName, ModelSlot } from "../settings.ts";
-import type { OpenRouterCapabilities } from "../openrouter-ranking.ts";
 
 /** One picker row: everything the UI shows about a model, projected from
  *  pi-ai's catalog. Costs are USD per 1M tokens (the same catalog, the same
@@ -18,7 +17,6 @@ export interface ModelCatalogEntry {
 	provider: string;
 	reasoning: boolean;
 	/** Present only in the HTTP picker when the OpenRouter cache verifies zero pricing. */
-	openrouterFree?: OpenRouterCapabilities;
 	input: ("text" | "image")[];
 	/** Thinking levels accepted by this model, as reported by the host catalog. */
 	supportedLevels: ThinkingLevel[];

@@ -9,8 +9,7 @@ import { AgentRouteBadge } from "../components/agent-route-badge.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type CloseOutcome, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { SettingsDialogProvider, useSettingsDialog } from "../components/settings/settings-dialog.tsx";
 import { BACKUP_DEFAULTS } from "../src/core/backup-settings.ts";
-import { AGENT_ROUTING_ROLES, type AgentRoutingSettings } from "../src/core/settings.ts";
-import { AGENT_ROLE_LABELS } from "../src/core/agent-routing.ts";
+import { applyStudyModel, STUDY_AGENT_ROLES } from "../src/core/settings.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 let root: Root | undefined;
@@ -54,17 +53,14 @@ function fixture({ routing = false, offlineCli = false } = {}) {
 			] : [],
 			routingModels: offlineCli ? [claude] : [],
 			slots: {}, providers: routing ? [
+				{ id: "genzshop", keyPresent: true }, { id: "openrouter", keyPresent: true },
 				{ id: "claude-code", keyPresent: !offlineCli }, { id: "custom", keyPresent: true }, { id: "anthropic", keyPresent: true },
 			] : [],
 		});
-		if (String(input).startsWith("/api/openrouter/free-models")) return Response.json({ fetchedAt: Date.now(), coolingDown: [], models: routing ? [
-			{ id: "meta/muse-ember-1.1:free", name: "Muse", created: 1, contextLength: 160_000, supportsTools: true, supportsReasoning: true, supportsVision: false },
-			{ id: "fixture/flash:free", name: "Flash", created: 1, contextLength: 40_000, supportsTools: true, supportsReasoning: false, supportsVision: true },
-		] : [] });
-		if (String(input) === "/api/settings/agentRouting" && init?.method === "PUT") {
-			const agentRouting = JSON.parse(String(init.body));
-			routingWrites.push(agentRouting);
-			return Response.json({ settings: { version: 1, agentRouting, ...(offlineCli ? { claudeCode: { enabled: true } } : {}) } });
+		if (String(input) === "/api/settings/studyModels" && init?.method === "PUT") {
+			const studyModels = JSON.parse(String(init.body));
+			routingWrites.push(studyModels);
+			return Response.json({ settings: { version: 1, studyModels, ...(offlineCli ? { claudeCode: { enabled: true } } : {}) } });
 		}
 		if (String(input) === "/api/search") return Response.json({ available: false });
 		if (String(input) === "/api/backup/status") return Response.json({ settings: BACKUP_DEFAULTS, snapshots: [], directoryAvailable: false, running: false });
@@ -126,109 +122,42 @@ it("General Settings describes the blank OpenRouter output budget and its bounds
 	assert.match(help?.textContent ?? "", /Học nhanh 4\.096, Học cân bằng 8\.192, Học sâu 16\.384/);
 });
 
-it("Agent Routing settings displays five roles and saves the exact free ID and Auto preference", async () => {
-	const f = fixture({ routing: true });
-	await f.mount(); await f.open("agentRouting");
-	const panel = byTest("section-agentRouting");
-	assert.equal(panel.querySelectorAll('select[aria-label^="Mức suy luận"]').length, 5);
-	const provider = panel.querySelector<HTMLSelectElement>('select[aria-label="Nhà cung cấp · Trợ giảng chính"]')!;
-	const model = panel.querySelector<HTMLSelectElement>('select[aria-label="Mô hình · Trợ giảng chính"]')!;
-	const effort = panel.querySelector<HTMLSelectElement>('select[aria-label="Mức suy luận · Trợ giảng chính"]')!;
-	const change = async (control: HTMLSelectElement, value: string) => {
-		Object.defineProperty(control, "value", { configurable: true, value });
-		await act(async () => { control.dispatchEvent(new window.Event("change", { bubbles: true })); });
-	};
-	await change(provider, "openrouter");
-	assert.deepEqual(f.routingWrites, []);
-	assert.ok(model.querySelector('option[value="meta/muse-ember-1.1:free"]'));
-	await change(model, "meta/muse-ember-1.1:free");
-	assert.equal(effort.disabled, false);
-	for (const level of ["low", "medium", "high", "auto", "off"]) assert.ok(effort.querySelector(`option[value="${level}"]`));
-	assert.match(effort.querySelector('option[value="auto"]')?.textContent ?? "", /Nhanh: Low · Cân bằng: Medium · Sâu: High/);
-	await change(effort, "auto");
-	assert.deepEqual(f.routingWrites, [
-		{ teacher: { model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" } } },
-		{ teacher: { model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" }, reasoningEffort: "auto" } },
-	]);
-	const select = (label: string) => panel.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
-	const lastRouting = () => (f.routingWrites as AgentRoutingSettings[]).at(-1);
-	await change(select("Nhà cung cấp · Baseline"), "claude-code");
-	await change(select("Mô hình · Baseline"), "sonnet");
-	await change(select("Chiến lược gợi ý"), "hybrid_baseline");
-	const recommend = [...panel.querySelectorAll("button")].find((button) => button.textContent === "Tự gợi ý theo vai trò")!;
-	await act(async () => { recommend.click(); });
-	const recommended = lastRouting();
-	assert.ok(recommended);
-	assert.deepEqual(recommended.baseline, { provider: "claude-code", id: "sonnet" });
-	assert.deepEqual(recommended.verifier?.model, recommended.baseline);
-	assert.equal(recommended.verifier?.reasoningEffort, "high");
-	assert.deepEqual(recommended.teacher?.fallbacks, [{ provider: "openrouter", id: "fixture/flash:free" }]);
-	assert.match(panel.textContent ?? "", /Tools/);
-	const toggle = [...panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
-		.find((input) => input.closest("label")?.textContent?.includes("Cho phép dự phòng"))!;
-	Object.defineProperty(toggle, "checked", { configurable: true, value: true });
-	await act(async () => { toggle.dispatchEvent(new window.Event("click", { bubbles: true })); });
-	assert.equal(lastRouting()?.allowPaidBaselineFallback, true);
-});
-
-it("routing uses the same verified filter for primary, Baseline and backup selectors", async () => {
-	const f = fixture({ routing: true });
-	await f.mount(); await f.open("agentRouting");
-	const panel = byTest("section-agentRouting");
-	const toggle = [...panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
-		.find((input) => input.closest("label")?.textContent?.includes("Chỉ hiện model miễn phí"))!;
-	assert.equal(toggle.checked, true);
-	const modelLists: HTMLSelectElement[] = [];
-	for (const label of ["Baseline", "Trợ giảng chính", "Dự phòng · Trợ giảng chính", "Đọc ảnh & Biểu đồ"]) {
-		const provider = panel.querySelector<HTMLSelectElement>(`select[aria-label="Nhà cung cấp · ${label}"]`)!;
-		Object.defineProperty(provider, "value", { configurable: true, value: "openrouter" });
-		await act(async () => { provider.dispatchEvent(new window.Event("change", { bubbles: true })); });
-		const model = panel.querySelector<HTMLSelectElement>(`select[aria-label="Mô hình · ${label}"]`)!;
-		assert.equal(model.querySelector('option[value="vendor/paid"]'), null);
-		assert.match(model.textContent ?? "", /Tools/);
-		modelLists.push(model);
-	}
-	Object.defineProperty(toggle, "checked", { configurable: true, value: false });
-	await act(async () => { toggle.dispatchEvent(new window.Event("click", { bubbles: true })); });
-	assert.deepEqual(f.routingWrites.at(-1), { openrouterFreeOnly: false });
-	assert.ok(modelLists.every((model) => model.querySelector('option[value="vendor/paid"]')));
-});
-
-it("every primary role and the Baseline list configured providers and save manual IDs with their selected provider", async () => {
+it("one Agent tab applies a GenZ Shop model to all 12 slots and preserves a manual provider's exact ID", async () => {
 	const f = fixture({ routing: true, offlineCli: true });
-	await f.mount(); await f.open("agentRouting");
-	const panel = byTest("section-agentRouting");
-	const pick = async (label: string, providerId: string, id: string) => {
-		const provider = panel.querySelector<HTMLSelectElement>(`select[aria-label="Nhà cung cấp · ${label}"]`)!;
-		for (const id of ["claude-code", "custom", "anthropic"]) assert.ok(provider.querySelector(`option[value="${id}"]`));
-		Object.defineProperty(provider, "value", { configurable: true, value: providerId });
-		await act(async () => { provider.dispatchEvent(new window.Event("change", { bubbles: true })); });
-		if (providerId === "claude-code") assert.ok(panel.querySelector(`select[aria-label="Mô hình · ${label}"] option[value="sonnet"]`));
-		await act(async () => { panel.querySelector<HTMLButtonElement>(`button[aria-label="Nhập ID khác · ${label}"]`)!.click(); });
-		const input = panel.querySelector<HTMLInputElement>(`input[aria-label="ID mô hình tùy chỉnh · ${label}"]`)!;
-		input.value = id;
-		await act(async () => { input.dispatchEvent(new window.Event("input", { bubbles: true })); });
-		const save = input.parentElement!.querySelector<HTMLButtonElement>("button")!;
-		assert.equal(save.disabled, false);
-		await act(async () => { save.click(); });
+	await f.mount(); await f.open("agent");
+	const panel = byTest("section-agent");
+	assert.equal(document.querySelectorAll('[data-testid="settings-nav-agent"]').length, 1);
+	assert.equal(document.querySelector('[data-testid="settings-nav-agentRouting"]'), null);
+	assert.equal(panel.querySelector('[data-testid^="slot-row"]'), null);
+	for (const role of STUDY_AGENT_ROLES) assert.ok(byTest(`study-role-${role}`));
+	const change = async (label: string, value: string, tag = "select") => {
+		const control = panel.querySelector<HTMLSelectElement | HTMLInputElement>(`${tag}[aria-label="${label}"]`)!;
+		assert.ok(control, label);
+		if (tag === "input") control.value = value;
+		else Object.defineProperty(control, "value", { configurable: true, value });
+		await act(async () => { control.dispatchEvent(new window.Event(tag === "input" ? "input" : "change", { bubbles: true })); });
 	};
-	const id = "proxy/deepseek-r1:exact";
-	await pick("Baseline", "claude-code", id);
-	for (const role of AGENT_ROUTING_ROLES) {
-		const label = AGENT_ROLE_LABELS[role];
-		const card = byTest(`agent-role-${role}`);
-		assert.deepEqual([...card.querySelectorAll("select")].slice(0, 3).map((node) => node.getAttribute("aria-label")),
-			[`Nhà cung cấp · ${label}`, `Mô hình · ${label}`, `Mức suy luận · ${label}`]);
-		await pick(label, "custom", id);
-	}
-	const saved = (f.routingWrites as AgentRoutingSettings[]).at(-1);
-	assert.deepEqual(saved?.baseline, { provider: "claude-code", id });
-	for (const role of AGENT_ROUTING_ROLES) assert.deepEqual(saved?.[role]?.model, { provider: "custom", id });
+	await change("Áp dụng nhanh · Nhà cung cấp", "genzshop");
+	const apply = [...panel.querySelectorAll("button")].find((button) => button.textContent === "Áp dụng cho mọi vai trò")!;
+	assert.equal(apply.disabled, false);
+	await act(async () => { apply.click(); });
+	const defaults = applyStudyModel({ provider: "genzshop", id: "deepseek-v4.1-flash-1017" });
+	assert.deepEqual(f.routingWrites.at(-1), defaults);
+	await act(async () => { [...panel.querySelectorAll("button")].find((button) => button.textContent === "Học sâu")!.click(); });
+	await change("Luyện tập · Nhà cung cấp", "claude-code");
+	await change("Luyện tập · Mô hình", "proxy/deepseek-r1:exact", "input");
+	const save = panel.querySelector<HTMLButtonElement>('button[aria-label="Lưu Luyện tập"]')!;
+	assert.equal(save.disabled, false);
+	await act(async () => { save.click(); });
+	assert.deepEqual(f.routingWrites.at(-1), {
+		...defaults,
+		deep: { ...defaults.deep, practice: { provider: "claude-code", model: "proxy/deepseek-r1:exact", reasoningEffort: "high" } },
+	});
 });
 
 it("the route badge renders the provider, exact free ID, and actual reasoning effort", () => {
 	const model = { provider: "openrouter", id: "meta/muse-ember-1.1:free" };
-	const html = renderToStaticMarkup(<AgentRouteBadge route={{ role: "teacher", model, reasoningEffort: "medium" }} />);
+	const html = renderToStaticMarkup(<AgentRouteBadge route={{ role: "teaching", model, reasoningEffort: "medium" }} />);
 	assert.match(html, /title="openrouter:meta\/muse-ember-1\.1:free"/);
 	assert.match(html, /Suy luận Trung bình \(Medium\)/);
 });

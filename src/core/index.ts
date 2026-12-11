@@ -73,7 +73,6 @@ export * from "./fuzzy.ts";
 export * from "./settings.ts";
 export * from "./agent-routing.ts";
 export * from "./quiz-batch.ts";
-export * from "./openrouter-ranking.ts";
 export { knownOpenRouterError } from "./openrouter-errors.ts";
 export * from "./file-access.ts";
 // themes.ts (theme wave, 2026-11-04): the 12-color theme vocabulary, the

@@ -2,7 +2,6 @@ import { lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { Api, Model, SimpleStreamOptions, StreamFunction } from "@earendil-works/pi-ai";
 import { DEFAULT_STUDY_MODE, OPENROUTER_MAX_OUTPUT_TOKENS, type StudyMode } from "../core/settings.ts";
 import { openRouterRequestError } from "../core/openrouter-errors.ts";
-import type { OpenRouterFreeModel } from "../core/openrouter-ranking.ts";
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 
 const BACKGROUND_MAX_OUTPUT_TOKENS = 4096;
@@ -28,7 +27,6 @@ export function streamOpenRouter(
 	options: SimpleStreamOptions,
 	background: boolean,
 	settings?: OpenRouterOutputSettings,
-	discovered?: OpenRouterFreeModel,
 ) {
 	const override = tokenLimit(settings?.readMaxOutputTokens?.());
 	const automatic = background ? BACKGROUND_MAX_OUTPUT_TOKENS : defaults[settings?.studyMode ?? DEFAULT_STUDY_MODE];
@@ -36,7 +34,6 @@ export function streamOpenRouter(
 		background ? BACKGROUND_MAX_OUTPUT_TOKENS : OPENROUTER_MAX_OUTPUT_TOKENS,
 		override === Infinity ? automatic : override,
 		tokenLimit(model.maxTokens),
-		tokenLimit(discovered?.maxCompletionTokens),
 		tokenLimit(options.maxTokens),
 	);
 	const free = model.id.endsWith(":free") || model.id === "openrouter/free";
@@ -63,13 +60,6 @@ export function streamOpenRouter(
 				delete prepared.models;
 				delete prepared.fallbacks;
 				delete prepared.route;
-			}
-			const effort = options.reasoning;
-			if (discovered?.supportsReasoning && (effort === "low" || effort === "medium" || effort === "high")) {
-				const reasoning = isRecord(prepared.reasoning) ? prepared.reasoning : {};
-				const { max_tokens: _budget, enabled: _enabled, ...reasoningOptions } = reasoning;
-				prepared.reasoning = { ...reasoningOptions, effort };
-				delete prepared.reasoning_effort;
 			}
 			// Legacy Anthropic thinking needs at least 1024 tokens and shares max_tokens.
 			const thinking = prepared.thinking;

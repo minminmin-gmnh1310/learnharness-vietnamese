@@ -3,7 +3,7 @@
  * key manager behind GET/PUT/DELETE /api/keys.
  *
  * THE ENV SEAM (the architecture keystone): every consumer — models.ts's
- * openRouterApiKey(), the sub-agents, web.ts, the STT route — reads
+ * the inference engines, web.ts, and the STT route — read
  * process.env directly, and the agent layer may not import the store
  * layer. Instead of rewiring five consumers across lanes, the store
  * REFLECTS itself into the child's env: at boot (idempotent, anchored on

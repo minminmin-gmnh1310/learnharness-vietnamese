@@ -19,6 +19,7 @@ import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
 import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
+import { sessionAgentRole } from "@/src/core";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
 import {
@@ -452,9 +453,9 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							case "step-start": {
 								const route = part.agentRoute;
 								const before = m.parts.slice(0, pi).findLast((entry) => entry.type === "step-start")?.agentRoute;
-								const showRoute = route && (route.failover || route.showBadge || route.reasoningEffort || route.role !== "teacher" || before && before.role !== "teacher") &&
+								const showRoute = route && (route.reasoningEffort || route.role !== "teaching" || before && before.role !== "teaching") &&
 									(before?.role !== route.role || before.model.provider !== route.model.provider || before.model.id !== route.model.id ||
-										before.failover?.status !== route.failover?.status || before.reasoningEffort !== route.reasoningEffort);
+										before.reasoningEffort !== route.reasoningEffort);
 								return <Fragment key={`step-${pi}`}>
 									{renderSideEntry(pi)}
 									{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
@@ -1151,9 +1152,7 @@ export function Chat({
 		return runSubmission(target, () => { capturedRevision = composerEditRevision.current; return { type: "text", content: { text: captured = supplied ?? textRef.current.trim(), images: [] } }; }, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
 			if (prepared.type !== "text") return false;
 			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Message text or images are required. Your input has been kept.");
-			const visual = prepared.content.images.length ? catalog?.agentRouting?.vision?.model : undefined;
-			const outgoingModel = visual ? `${visual.provider}:${visual.id}` : selectedModel;
-			if (!busyRef.current && selectedModelUnavailable(catalog, outgoingModel)) { attempt.cancel(); openModelPicker(); return false; }
+			if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { attempt.cancel(); openModelPicker(); return false; }
 			if (beforePost && !beforePost(captured)) { attempt.cancel(); return false; }
 			draftRef.current = captured;
 			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); openingAccepted?.(); attempt.accepted(); };
@@ -2257,6 +2256,7 @@ export function Chat({
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
+					agentRole={sessionAgentRole({ kind, messages: nativeMessages })}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
 					onOpenPlan={() => setPlanOpen(true)}
 					requiresReveal={requiresReveal}
@@ -2585,6 +2585,7 @@ export function DockOverlay({
 	onSubmitAnswer,
 	chatId,
 	onModelChange,
+	agentRole,
 	onReserve,
 	plan,
 	onOpenPlan,
@@ -2649,6 +2650,7 @@ export function DockOverlay({
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
 	onModelChange: (model: string | undefined) => void;
+	agentRole?: ReturnType<typeof sessionAgentRole>;
 	/** Reports the dock's settled height (block + gradient) — ChatView's
 	 *  dockReserve state feeds the transcript's spacer from it. */
 	onReserve: (h: number) => void;
@@ -3199,6 +3201,7 @@ export function DockOverlay({
 						dictationSlot={dictationSlot}
 						chatId={chatId}
 						onModelChange={onModelChange}
+						role={agentRole}
 					/>
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's

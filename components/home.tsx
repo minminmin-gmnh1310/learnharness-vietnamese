@@ -156,8 +156,8 @@ export function Home({
 			setSetupOpen(true);
 			return;
 		}
-		const strong = newSessionModel(catalog, mode === "practice");
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+		const strong = newSessionModel(catalog, mode === "practice", studyMode);
+		if (catalog && (!strong || selectedModelUnavailable(catalog, `${strong.provider}:${strong.id}`))) {
 			openModelPicker();
 			return; // Preserve the draft and never create an orphan session.
 		}
@@ -319,6 +319,8 @@ export function Home({
 					<StatsBar
 						dictationSlot={<DictationBar dictation={dictation} />}
 						turns={[] as TurnUsage[]}
+						studyMode={studyMode}
+						role={mode === "practice" ? "practice" : "probing"}
 						leadingSlot={
 							<div className="flex flex-wrap items-center gap-1.5">
 								<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">

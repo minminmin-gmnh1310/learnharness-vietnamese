@@ -346,26 +346,48 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export const STUDY_MODES = ["fast", "balanced", "deep"] as const;
 export type StudyMode = (typeof STUDY_MODES)[number];
 export const DEFAULT_STUDY_MODE: StudyMode = "balanced";
+export const STUDY_AGENT_ROLES = ["teaching", "probing", "practice", "background"] as const;
+export type StudyAgentRole = typeof STUDY_AGENT_ROLES[number];
+export interface StudyModelSlot {
+	provider: string;
+	model: string;
+	reasoningEffort: ThinkingLevel;
+}
+export type StudyModelsSettings = Partial<Record<StudyMode, Partial<Record<StudyAgentRole, StudyModelSlot>>>>;
+export const STUDY_ROLE_EFFORTS = {
+	fast: { teaching: "low", probing: "low", practice: "low", background: "low" },
+	balanced: { teaching: "medium", probing: "medium", practice: "high", background: "low" },
+	deep: { teaching: "high", probing: "medium", practice: "high", background: "low" },
+} as const satisfies Record<StudyMode, Record<StudyAgentRole, ThinkingLevel>>;
+
+export function applyStudyModel({ provider, id }: AgentModelRef): StudyModelsSettings {
+	const settings: StudyModelsSettings = {};
+	for (const mode of STUDY_MODES) {
+		const slots: NonNullable<StudyModelsSettings[StudyMode]> = {};
+		for (const role of STUDY_AGENT_ROLES) {
+			slots[role] = { provider, model: id, reasoningEffort: STUDY_ROLE_EFFORTS[mode][role] };
+		}
+		settings[mode] = slots;
+	}
+	return settings;
+}
+
+export function studyModelsConfigured(settings: StudyModelsSettings | undefined): boolean {
+	return STUDY_MODES.some((mode) => Boolean(settings?.[mode]?.probing || settings?.[mode]?.practice));
+}
+
+export function isStudyModelSlot(value: unknown): value is StudyModelSlot {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const { provider, model, reasoningEffort } = value as Partial<StudyModelSlot>;
+	return isAgentModelRef({ provider, id: model }) && THINKING_LEVELS.some((level) => level === reasoningEffort);
+}
 export const AGENT_ROUTING_ROLES = ["teacher", "verifier", "vision", "extractor", "background"] as const;
 export type AgentRoutingRole = typeof AGENT_ROUTING_ROLES[number];
 export type RoutingReasoningEffort = ThinkingLevel | "auto";
 export type AgentModelRef = NonNullable<ChatSettings["model"]>;
-export const AGENT_ROUTE_FALLBACK_LIMIT = 2;
-export type AgentRecommendationStrategy = "free_first" | "hybrid_baseline";
-export interface AgentRouteSettings {
+interface LegacyAgentRoute {
 	model?: AgentModelRef;
 	reasoningEffort?: RoutingReasoningEffort;
-	fallbacks?: AgentModelRef[];
-}
-export type AgentRoutingSettings = Partial<Record<AgentRoutingRole, AgentRouteSettings>> & {
-	baseline?: AgentModelRef;
-	strategy?: AgentRecommendationStrategy;
-	allowPaidBaselineFallback?: boolean;
-	openrouterFreeOnly?: boolean;
-};
-
-export function isAgentRecommendationStrategy(value: unknown): value is AgentRecommendationStrategy {
-	return value === "free_first" || value === "hybrid_baseline";
 }
 
 export function isAgentModelRef(value: unknown): value is AgentModelRef {
@@ -628,7 +650,8 @@ export interface UserSettings {
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean; manualModels?: string[] };
 	agent?: AgentSettings;
-	agentRouting?: AgentRoutingSettings;
+	studyModels?: StudyModelsSettings;
+	genzshop?: { manualModels?: string[] };
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
 	/** The custom OpenAI-compatible endpoint (non-secret config only). */
@@ -751,34 +774,67 @@ export function isRoutingReasoningEffort(value: unknown): value is RoutingReason
 	return ROUTING_REASONING_EFFORTS.some((level) => level === value);
 }
 
-function sanitizeAgentRouting(raw: unknown): AgentRoutingSettings {
-	const out: AgentRoutingSettings = {};
+function sanitizeAgentRouting(raw: unknown): Partial<Record<AgentRoutingRole, LegacyAgentRoute>> {
+	const out: Partial<Record<AgentRoutingRole, LegacyAgentRoute>> = {};
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
-	const options = raw as Record<string, unknown>;
-	if (isAgentModelRef(options.baseline)) out.baseline = { provider: options.baseline.provider, id: options.baseline.id };
-	if (isAgentRecommendationStrategy(options.strategy)) out.strategy = options.strategy;
-	if (typeof options.allowPaidBaselineFallback === "boolean") out.allowPaidBaselineFallback = options.allowPaidBaselineFallback;
-	if (typeof options.openrouterFreeOnly === "boolean") out.openrouterFreeOnly = options.openrouterFreeOnly;
 	for (const role of AGENT_ROUTING_ROLES) {
-		const row = options[role];
+		const row = (raw as Record<string, unknown>)[role];
 		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-		const { model: rawModel, reasoningEffort, fallbacks } = row as Record<string, unknown>;
-		const model = readAgentModelRef(rawModel);
-		const backups: AgentModelRef[] = [];
-		if (Array.isArray(fallbacks)) {
-			for (const ref of fallbacks.slice(0, AGENT_ROUTE_FALLBACK_LIMIT)) {
-				if (isAgentModelRef(ref) && !sameAgentModel(ref, model) && !backups.some((other) => sameAgentModel(ref, other))) {
-					backups.push({ provider: ref.provider, id: ref.id });
-				}
-			}
-		}
+		const { model: rawModel, reasoningEffort } = row as Record<string, unknown>;
 		out[role] = {
-			...(model ? { model } : {}),
-			...(isRoutingReasoningEffort(reasoningEffort) ? { reasoningEffort } : {}),
-			...(backups.length ? { fallbacks: backups } : {}),
+			model: readAgentModelRef(rawModel),
+			reasoningEffort: isRoutingReasoningEffort(reasoningEffort) ? reasoningEffort : undefined,
 		};
 	}
 	return out;
+}
+
+function sanitizeStudyModels(raw: unknown): StudyModelsSettings {
+	const out: StudyModelsSettings = {};
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+	for (const mode of STUDY_MODES) {
+		const slots = (raw as Record<string, unknown>)[mode];
+		if (!slots || typeof slots !== "object" || Array.isArray(slots)) continue;
+		const row: NonNullable<StudyModelsSettings[StudyMode]> = {};
+		for (const role of STUDY_AGENT_ROLES) {
+			const slot = (slots as Record<string, unknown>)[role];
+			if (isStudyModelSlot(slot)) {
+				const { provider, model, reasoningEffort } = slot;
+				row[role] = { provider, model, reasoningEffort };
+			}
+		}
+		out[mode] = row;
+	}
+	return out;
+}
+
+function migrateStudyModels(record: UserSettings, oldRouting: unknown): StudyModelsSettings | undefined {
+	const legacy = sanitizeAgentRouting(oldRouting);
+	const strong = record.models?.strong;
+	const cheap = record.models?.cheap;
+	const teacher = legacy.teacher?.model ? legacy.teacher : { model: strong?.model, reasoningEffort: strong?.thinkingLevel };
+	const verifier = legacy.verifier?.model ? legacy.verifier : strong?.model ? { model: strong.model, reasoningEffort: strong.thinkingLevel } : teacher;
+	const graph = record.agent?.models?.extractor;
+	const background = legacy.extractor?.model ? legacy.extractor
+		: graph?.model ? { model: graph.model, reasoningEffort: graph.thinkingLevel }
+		: legacy.background?.model ? legacy.background
+		: { model: cheap?.model, reasoningEffort: cheap?.thinkingLevel };
+	const pins = { teaching: teacher, probing: teacher, practice: verifier, background };
+	if (!Object.values(pins).some(({ model }) => isAgentModelRef(model))) return;
+	const settings: StudyModelsSettings = {};
+	for (const mode of STUDY_MODES) {
+		const slots: NonNullable<StudyModelsSettings[StudyMode]> = {};
+		for (const role of STUDY_AGENT_ROLES) {
+			const { model: ref, reasoningEffort: preference } = pins[role];
+			if (!isAgentModelRef(ref)) continue;
+			slots[role] = {
+				provider: ref.provider, model: ref.id,
+				reasoningEffort: preference && preference !== "auto" ? preference : STUDY_ROLE_EFFORTS[mode][role],
+			};
+		}
+		settings[mode] = slots;
+	}
+	return settings;
 }
 
 function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
@@ -1088,7 +1144,6 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);
 	}
-	if (r.agentRouting !== undefined) out.agentRouting = sanitizeAgentRouting(r.agentRouting);
 	if (r.appearance !== null && typeof r.appearance === "object" && !Array.isArray(r.appearance)) {
 		out.appearance = sanitizeAppearance(r.appearance as Record<string, unknown>);
 	}
@@ -1098,6 +1153,12 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.customProvider !== null && typeof r.customProvider === "object" && !Array.isArray(r.customProvider)) {
 		out.customProvider = sanitizeCustomProvider(r.customProvider as Record<string, unknown>);
+	}
+	const studyModels = r.studyModels === undefined ? migrateStudyModels(out, r.agentRouting) : sanitizeStudyModels(r.studyModels);
+	if (studyModels) out.studyModels = studyModels;
+	if (r.genzshop && typeof r.genzshop === "object" && !Array.isArray(r.genzshop)) {
+		const ids = (r.genzshop as Record<string, unknown>).manualModels;
+		out.genzshop = { manualModels: Array.isArray(ids) ? [...new Set(ids.filter((id): id is string => typeof id === "string" && isMappedModelId(id)))] : [] };
 	}
 	if (r.graph !== null && typeof r.graph === "object" && !Array.isArray(r.graph)) {
 		out.graph = sanitizeGraph(r.graph as Record<string, unknown>);
@@ -1112,7 +1173,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	// 2026-09-28) — a fossil copy on disk must never resurrect through
 	// reads (and any later write flushes it from the file for good).
 	for (const [key, value] of Object.entries(r)) {
-		if (key === "chat") continue;
+		if (key === "chat" || key === "agentRouting") continue;
 		if (!(key in out)) out[key] = value;
 	}
 	return out;

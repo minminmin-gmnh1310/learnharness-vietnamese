@@ -1,4 +1,4 @@
-import { modelCatalogHttp, refreshConnectionCatalog, refreshModelCatalog, restoreOpenRouterCatalog } from "@/src/server";
+import { modelCatalogHttp, refreshConnectionCatalog, refreshModelCatalog } from "@/src/server";
 import type { ModelCatalogHttpRefreshResponse } from "@/src/core";
 
 const headers = { "Cache-Control": "no-store" };
@@ -12,14 +12,14 @@ const headers = { "Cache-Control": "no-store" };
 export async function GET() {
 	// This response already refreshes its catalog readers. Still publish connection
 	// status/authority changes, but don't invalidate the read that requested them.
-	await Promise.all([restoreOpenRouterCatalog(), refreshConnectionCatalog(undefined, { notifyCatalogReaders: false })]);
+	await refreshConnectionCatalog(undefined, { notifyCatalogReaders: false });
 	return Response.json(modelCatalogHttp(), { headers });
 }
 
 /** Only this explicit action may contact pi.dev. The API Proxy guards it. */
 export async function POST() {
 	let outcome;
-	try { [outcome] = await Promise.all([refreshModelCatalog(), restoreOpenRouterCatalog()]); }
+	try { outcome = await refreshModelCatalog(); }
 	catch { return Response.json({ error: "Model catalog refresh failed" }, { status: 502, headers }); }
 	return Response.json({ outcome, catalog: modelCatalogHttp() } satisfies ModelCatalogHttpRefreshResponse, { headers });
 }

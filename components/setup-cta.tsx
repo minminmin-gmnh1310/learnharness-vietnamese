@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
+import { CUSTOM_PROVIDER, MODEL_SLOTS, studyModelsConfigured, type StudyMode, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
 import { useModelCatalog } from "@/components/model-catalog";
 
@@ -43,9 +43,9 @@ export function savedSlotsConfigured(slots: ModelCatalogResponse["slots"] | unde
 	return MODEL_SLOTS.every((slot) => !!slots?.[slot]?.model);
 }
 
-export function newSessionModel(catalog: ModelCatalogHttpResponse | undefined, practice: boolean) {
-	return (practice ? catalog?.agentRouting?.verifier?.model : undefined)
-		?? catalog?.agentRouting?.teacher?.model ?? catalog?.slots.strong?.model;
+export function newSessionModel(catalog: ModelCatalogHttpResponse | undefined, practice: boolean, mode?: StudyMode) {
+	const slot = catalog?.studyModels?.[mode ?? catalog.defaultStudyMode ?? "balanced"]?.[practice ? "practice" : "probing"];
+	return slot && { provider: slot.provider, id: slot.model };
 }
 
 /** Keep the last known completeness during connection invalidation, but
@@ -53,7 +53,7 @@ export function newSessionModel(catalog: ModelCatalogHttpResponse | undefined, p
 export function useModelSetup(initialConfigured: boolean) {
 	const { catalog } = useModelCatalog();
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
-	const configured = catalog ? !!catalog.agentRouting?.teacher?.model || savedSlotsConfigured(catalog.slots) : lastConfigured;
+	const configured = catalog ? studyModelsConfigured(catalog.studyModels) : lastConfigured;
 	useEffect(() => { if (catalog) setLastConfigured(configured); }, [catalog, configured]);
 	return { catalog, configured, zeroKeys: catalog ? !catalog.providers.some((p) => p.keyPresent) : false };
 }
@@ -62,7 +62,9 @@ export function useModelSetup(initialConfigured: boolean) {
  * automatic provider/model substitution. Unknown metadata defers to the
  * server's admission gate instead of declaring a route disconnected. */
 export function selectedModelUnavailable(catalog: ModelCatalogResponse | undefined, selected: string | undefined): boolean {
-	return !!catalog && !!selected && !catalog.models.some((m) => `${m.provider}:${m.id}` === selected);
+	if (!catalog || !selected) return false;
+	if (selected.startsWith("openrouter:") && catalog.providers.some(({ id, keyPresent }) => id === "openrouter" && keyPresent)) return false;
+	return !catalog.models.some((m) => `${m.provider}:${m.id}` === selected);
 }
 
 /** Reuse the ordinary control (also opened by the existing keyboard action). */

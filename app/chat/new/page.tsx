@@ -1,6 +1,6 @@
 import { NewSession } from "@/components/new-session";
 import { readSettingsRecord, stores } from "@/src/server";
-import { slotsConfigured } from "@/src/core";
+import { studyModelsConfigured } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
@@ -10,10 +10,6 @@ export const dynamic = "force-dynamic";
  * chat; on send it creates the chat (title = that message) and redirects to
  * the real page, whose initialPrompt path delivers the message as turn 1.
  * Static segment beats the dynamic [id] route — "new" is never a chat id.
- *
- * The draft's model control binds the STRONG SLOT (the new-session
- * default); the session the first send creates is stamped from it
- * server-side (per-session models, owner 2026-09-28).
  */
 export default async function NewSessionPage({
 	searchParams,
@@ -25,10 +21,11 @@ export default async function NewSessionPage({
 	return (
 		<NewSession
 			key={subject?.id}
-			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
+			initialConfigured={studyModelsConfigured(readSettingsRecord()?.studyModels)}
 			mode={mode === "practice" ? "practice" : "teach"}
 			subjectId={subject?.id}
 			subjectName={subject?.name}
+			studyMode={subject?.defaultStudyMode}
 		/>
 	);
 }

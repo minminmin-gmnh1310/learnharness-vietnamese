@@ -64,7 +64,7 @@ export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefin
 				if (section === "keys" || section === "claudeCode") {
 					catalogGeneration++; catalogInflight = undefined; catalogCache = undefined;
 					fetchCatalog();
-				} else if (section === "models" || section === "agentRouting") fetchCatalog(true);
+				} else if (section === "models" || section === "studyModels" || section === "general") fetchCatalog(true);
 			});
 			fetchCatalog(true);
 		} else fetchCatalog();

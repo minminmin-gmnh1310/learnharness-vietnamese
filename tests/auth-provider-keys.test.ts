@@ -20,7 +20,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { AUTH_PROVIDER_ENV_VARS, AUTH_PROVIDER_KEYS, isProviderEnvVar } from "../src/core/auth-keys.ts";
+import { AUTH_PROVIDER_ENV_VARS, AUTH_PROVIDER_KEYS, GENZSHOP_PROVIDER, isProviderEnvVar } from "../src/core/auth-keys.ts";
 import { builtinProviders } from "../node_modules/@earendil-works/pi-ai/dist/providers/all.js";
 import { findEnvKeys } from "../node_modules/@earendil-works/pi-ai/dist/env-api-keys.js";
 
@@ -60,7 +60,7 @@ function deriveProviders() {
 describe("AUTH_PROVIDER_KEYS — the no-drift pin against pi-ai", () => {
 	it("is EXACTLY pi-ai's plain-key provider table, including fallback order, exclusions applied", () => {
 		const truth = deriveProviders();
-		const mine = [...AUTH_PROVIDER_KEYS].sort((a, b) => a.id.localeCompare(b.id));
+		const mine = AUTH_PROVIDER_KEYS.filter(({ id }) => id !== GENZSHOP_PROVIDER.id).sort((a, b) => a.id.localeCompare(b.id));
 		assert.deepEqual(
 			mine.map(({ id, envVar, legacyEnvVar, label }) => ({ id, envVars: legacyEnvVar ? [envVar, legacyEnvVar] : [envVar], label })),
 			truth,
@@ -83,7 +83,7 @@ describe("AUTH_PROVIDER_KEYS — the no-drift pin against pi-ai", () => {
 	});
 
 	it("isProviderEnvVar: exactly the table's distinct env vars", () => {
-		assert.deepEqual(AUTH_PROVIDER_ENV_VARS, new Set(deriveProviders().flatMap((p) => p.envVars)));
+		assert.deepEqual(AUTH_PROVIDER_ENV_VARS, new Set([...deriveProviders().flatMap((p) => p.envVars), GENZSHOP_PROVIDER.envVar]));
 		assert.ok(!isProviderEnvVar("OPENROUTER_API_KEYS"), "typo'd name is not one");
 		assert.ok(!isProviderEnvVar("DEEPGRAM_API_KEY"), "curated ≠ provider — separate surfaces");
 	});

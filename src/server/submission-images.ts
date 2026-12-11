@@ -25,7 +25,7 @@ export async function prepareSubmissionImages(
 	try { images = validatePluginSubmissionImageArray(images); }
 	catch (error) { throw new ChatInputError(error instanceof Error ? error.message : "Invalid submitted images"); }
 	if (images.length === 0) return undefined;
-	if (!engine.model.input.includes("image")) throw new ChatInputError("The selected model does not support images. Your input has been kept.");
+	if (!engine.model.input.includes("image")) throw new ChatInputError("Mô hình của vai trò hiện tại không hỗ trợ ảnh. Nội dung bạn nhập vẫn được giữ.");
 	// Capture bytes and policy before the first await; caller-owned mutations
 	// must not alter an in-flight submission or its later image channels.
 	const resizeOptions = { ...engine.model.inputLimits?.images?.resize };

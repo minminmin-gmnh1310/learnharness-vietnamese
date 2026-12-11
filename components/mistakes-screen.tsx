@@ -105,7 +105,7 @@ export function MistakesScreen({ initialConfigured }: { initialConfigured: boole
 
 	const drill = useCallback(async (ids: readonly string[], title: string, subjectId?: string) => {
 		if (!ids.length || starting.current) return;
-		const strong = newSessionModel(catalog, true);
+		const strong = newSessionModel(catalog, true, "fast");
 		const selected = strong ? `${strong.provider}:${strong.id}` : undefined;
 		if (!configured || zeroKeys || selectedModelUnavailable(catalog, selected)) {
 			setSetupOpen(true);

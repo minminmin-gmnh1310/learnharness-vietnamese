@@ -17,7 +17,7 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
-import type { ChatSettings, GraphSnapshot } from "@/src/core";
+import type { ChatSettings, GraphSnapshot, StudyMode } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
  *  bar lifts — resolved nodes as the learner SAW them at pick time. */
@@ -84,6 +84,7 @@ export function DraftShell({
 	setupCta,
 	subjectName,
 	mode = "teach",
+	studyMode,
 	picks = [],
 	onOpenPicker,
 	onClearPicks,
@@ -98,6 +99,7 @@ export function DraftShell({
 	 *  created session carries kind:"practice" and the copy changes
 	 *  (the practice agent opens; no probing). */
 	mode?: "teach" | "practice";
+	studyMode?: StudyMode;
 	/** The first-run CTA (fix wave chunk B): the same "Set up your models"
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
@@ -225,6 +227,8 @@ export function DraftShell({
 								<StatsBar
 									dictationSlot={<DictationBar dictation={dictation} />}
 									turns={[]}
+									role={mode === "practice" ? "practice" : "probing"}
+									studyMode={studyMode}
 								/>
 							</div>
 						</div>
@@ -246,8 +250,8 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach", subjectId, subjectName }: {
-	initialConfigured: boolean; mode?: "teach" | "practice"; subjectId?: string; subjectName?: string;
+export function NewSession({ initialConfigured, mode = "teach", subjectId, subjectName, studyMode }: {
+	initialConfigured: boolean; mode?: "teach" | "practice"; subjectId?: string; subjectName?: string; studyMode?: StudyMode;
 }) {
 	const router = useRouter();
 	const [text, setText] = useState("");
@@ -316,8 +320,8 @@ export function NewSession({ initialConfigured, mode = "teach", subjectId, subje
 			setSetupOpen(true);
 			return;
 		}
-		const strong = newSessionModel(catalog, mode === "practice");
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+		const strong = newSessionModel(catalog, mode === "practice", studyMode);
+		if (catalog && (!strong || selectedModelUnavailable(catalog, `${strong.provider}:${strong.id}`))) {
 			openModelPicker();
 			return; // The learner replaces it explicitly, then sends again.
 		}
@@ -335,7 +339,7 @@ export function NewSession({ initialConfigured, mode = "teach", subjectId, subje
 				setBusy(false);
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode, subjectId]);
+	}, [router, configured, zeroKeys, catalog, mode, subjectId, studyMode]);
 
 	return (
 		<>
@@ -346,6 +350,7 @@ export function NewSession({ initialConfigured, mode = "teach", subjectId, subje
 				onChange={applyText}
 				onSend={send}
 				mode={mode}
+				studyMode={studyMode}
 				subjectName={subjectName}
 				picks={picks}
 				onOpenPicker={openPicker}

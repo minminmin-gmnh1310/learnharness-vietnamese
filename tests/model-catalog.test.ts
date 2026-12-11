@@ -168,18 +168,13 @@ describe("the background roles' resolved pins (rolePins)", () => {
 });
 
 describe("the model slots surface (model slots wave, 2026-09-20)", () => {
-	it("catalogSlots projects the record's tiers — NULL only where a tier holds no model", () => {
-		// machine-aware (one-fs-owner: READ the record, never pin it)
+	it("catalogSlots provides the active study-mode defaults to legacy SDK consumers", () => {
 		const record = readSettings();
+		const matrix = record?.studyModels?.[record.general?.studyMode ?? "balanced"];
 		const slots = catalogSlots();
-		for (const name of ["strong", "cheap", "vision"] as const) {
-			const stored = record?.models?.[name];
-			if (stored?.model) {
-				assert.ok(slots[name], name);
-				assert.deepEqual(slots[name]!.model, stored.model);
-			} else {
-				assert.equal(slots[name], null, name);
-			}
+		for (const [name, role] of [["strong", "teaching"], ["cheap", "background"], ["vision", "teaching"]] as const) {
+			const stored = matrix?.[role];
+			assert.deepEqual(slots[name]?.model, stored && { provider: stored.provider, id: stored.model });
 		}
 	});
 

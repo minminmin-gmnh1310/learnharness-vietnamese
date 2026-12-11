@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, before, mock, test, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, normalizeContext, type SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_ENV_VARS } from "../src/core/auth-keys.ts";
-import type { StudyMode } from "../src/core/settings.ts";
+import { applyStudyModel, type StudyMode } from "../src/core/settings.ts";
 import { toLlmMessages } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
 
@@ -39,17 +39,19 @@ const row = {
 	thinkingLevelMap: { off: "none", low: "low", medium: "medium", high: "high" },
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, compat: { thinkingFormat: "openrouter" },
 };
-const routedIds = {
-	teacher: id, verifier: "fixture/verifier:free", vision: "fixture/vision:free",
-	extractor: "fixture/graph:free", background: "fixture/background:free",
-};
-const routing = Object.fromEntries(Object.entries(routedIds).map(([role, model]) => [role, { model: { provider: "openrouter", id: model }, reasoningEffort: "auto" }]));
+const routedIds = { teaching: id, probing: "fixture/prober:free", practice: "fixture/practice:free", background: "fixture/background:free" };
+const routing = applyStudyModel(model);
+for (const [studyMode] of modes) {
+	for (const [role, model] of Object.entries(routedIds) as [keyof typeof routedIds, string][]) {
+		routing[studyMode]![role]!.model = model;
+	}
+}
 
 before(async () => {
 	const catalogFetch = mock.method(globalThis, "fetch", async (input: URL) => {
 		assert.equal(input.href, "https://pi.dev/api/models/providers/openrouter?types=chat");
 		return Response.json([row, { ...row, id: "fixture/short-output:free", maxTokens: 3072 },
-			...Object.entries(routedIds).filter(([role]) => role !== "teacher").map(([role, id]) => ({ ...row, id, input: role === "vision" ? ["text", "image"] : ["text"] }))]);
+			...Object.entries(routedIds).filter(([role]) => role !== "teaching").map(([role, id]) => ({ ...row, id, input: role === "practice" ? ["text", "image"] : ["text"] }))]);
 	});
 	try { assert.equal(await refreshModelCatalog(), "updated"); }
 	finally { catalogFetch.mock.restore(); }
@@ -119,9 +121,9 @@ test("provider payload preserves exact ID, study-mode defaults, settings overrid
 const saveGeneral = (body: object) => PUT(new Request("http://localhost/api/settings/general", {
 	method: "PUT", body: JSON.stringify(body),
 }), { params: Promise.resolve({ section: "general" }) });
-const saveRouting = (body: object) => PUT(new Request("http://localhost/api/settings/agentRouting", {
+const saveRouting = (body: object) => PUT(new Request("http://localhost/api/settings/studyModels", {
 	method: "PUT", body: JSON.stringify(body),
-}), { params: Promise.resolve({ section: "agentRouting" }) });
+}), { params: Promise.resolve({ section: "studyModels" }) });
 
 function mistakeSession() {
 	const chat = chatStore.createChat("Ôn đạo hàm");
@@ -260,12 +262,12 @@ test("the engine refuses a same-ID model from a different provider before dispat
 });
 
 test("routed Settings round trip to real lesson, Practice, and image requests and retain bounded output", async (t) => {
-	assert.equal((await saveRouting({ vision: { model: { provider: "openrouter", id } } })).status, 400);
-	assert.equal((await saveRouting({ verifier: { reasoningEffort: "extreme" } })).status, 400);
+	assert.equal((await saveRouting({ fast: { practice: { model: id, reasoningEffort: "high" } } })).status, 400);
+	assert.equal((await saveRouting({ fast: { practice: { provider: "openrouter", model: id, reasoningEffort: "extreme" } } })).status, 400);
 	const saved = await saveRouting(routing);
 	assert.equal(saved.status, 200, await saved.clone().text());
-	assert.deepEqual((await saved.json()).settings.agentRouting, routing);
-	assert.deepEqual(readSettings()?.agentRouting, routing);
+	assert.deepEqual((await saved.json()).settings.studyModels, routing);
+	assert.deepEqual(readSettings()?.studyModels, routing);
 	assert.equal((await saveGeneral({ studyMode: "deep" })).status, 200);
 
 	let responding = id;
@@ -297,25 +299,24 @@ test("routed Settings round trip to real lesson, Practice, and image requests an
 		const latest = messages.findLast(({ role }) => role === "assistant");
 		assert.deepEqual(latest?.agentRoute, {
 			role, model: { provider: "openrouter", id: responding }, reasoningEffort: reasoning === "none" ? "off" : reasoning,
-			...(role === "teacher" ? { showBadge: true } : {}),
 		});
 		assert.deepEqual(projectView(messages).flatMap(({ parts }) => parts).find(({ sourceMessageId, type }) => sourceMessageId === latest?.id && type === "step-start")?.agentRoute, latest?.agentRoute);
 		assert.ok(!JSON.stringify(toLlmMessages(messages)).includes("agentRoute"));
 	}
-	await turn(chat.id, "teacher", 4096, "low");
+	await turn(chat.id, "probing", 4096, "low");
 	await setSession("balanced", "auto");
-	await turn(chat.id, "teacher", 8192, "medium");
+	await turn(chat.id, "probing", 8192, "medium");
 	await setSession("deep", "auto");
-	await turn(chat.id, "teacher", 16_384, "high");
+	await turn(chat.id, "probing", 16_384, "medium");
 	await setSession("deep", "low");
-	await turn(chat.id, "teacher", 16_384, "low");
-	await turn(practice.id, "verifier", 16_384, "none");
-	await turn(practice.id, "vision", 16_384, "none", true);
+	await turn(chat.id, "probing", 16_384, "low");
+	await turn(practice.id, "practice", 16_384, "none");
+	await turn(practice.id, "practice", 16_384, "none", true);
 	assert.match(JSON.stringify(chatStore.getChat(practice.id)?.messages), /image/);
 	assert.equal(calls.length, 0);
 });
 
-test("Graph audit and Mistakes select distinct configured free roles under the background cap", async (t) => {
+test("Graph audit and Mistakes share the configured background model and cap", async (t) => {
 	assert.equal((await saveRouting(routing)).status, 200);
 	assert.equal((await saveGeneral({ studyMode: "deep" })).status, 200);
 	const calls = mockOpenRouter(t, (body) => {
@@ -331,8 +332,8 @@ test("Graph audit and Mistakes select distinct configured free roles under the b
 	assert.deepEqual(stats, { nodes: 1, chains: 0 });
 	assert.equal(calls.length, 2);
 	for (const body of calls.splice(0)) {
-		assertBudget(body, 4096, routedIds.extractor);
-		assert.deepEqual(body.reasoning, { effort: "high" });
+		assertBudget(body, 4096, routedIds.background);
+		assert.deepEqual(body.reasoning, { effort: "low" });
 	}
 	const chat = mistakeSession();
 	const response = await scanMistakes(new Request("http://localhost/api/mistakes/scan", { method: "POST", body: JSON.stringify({ sessionId: chat.id }) }));

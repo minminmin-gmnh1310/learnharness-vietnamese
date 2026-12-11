@@ -84,10 +84,13 @@ export function createPluginInference(
 	const dependencies = (): Promise<PluginInferenceDeps> => {
 		check(signal);
 		if (injected) return Promise.resolve(injected);
-		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts"), import("./stores.ts")]).then(([catalog, models, keys, { readOpenRouterMaxOutputTokens }]) => ({
+		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts"), import("./stores.ts")]).then(([catalog, models, keys, { effectiveSettings, readOpenRouterMaxOutputTokens }]) => ({
 			catalog: catalog.modelCatalog,
 			providerKeyPresent: keys.providerKeyPresent,
-			engineForSpec: (spec, background, lifecycle) => models.piEngineForSpec(spec, background, lifecycle, undefined, { readMaxOutputTokens: readOpenRouterMaxOutputTokens }),
+			engineForSpec: (spec, background, lifecycle) => models.piEngineForSpec(
+				{ ...spec, allowUnlistedOpenRouterModel: true }, background, lifecycle, undefined,
+				{ studyMode: effectiveSettings().general.studyMode, readMaxOutputTokens: readOpenRouterMaxOutputTokens },
+			),
 		}));
 	};
 	const catalog = async (caller = signal) => {

@@ -13,7 +13,7 @@ import {
 import { collectCitations } from "../core/citations.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { resolveStudyMode } from "../core/settings-resolution.ts";
-import { resolveAgentRoute } from "../core/agent-routing.ts";
+import { resolveAgentRoute, sessionAgentRole } from "../core/agent-routing.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../core/settings.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
@@ -270,12 +270,10 @@ async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Res
 	const settings = stores.settingsStore.readSettings();
 	const studyMode = resolveStudyMode(record.settings);
 	const route = resolveAgentRoute({
-		role: "teacher", settings, studyMode, sessionModelOverride: record.settings?.model, sessionReasoningOverride: record.settings?.thinkingLevel,
+		role: sessionAgentRole(record), settings, studyMode, sessionModelOverride: record.settings?.model, sessionReasoningOverride: record.settings?.thinkingLevel,
 	});
-	const override = settings?.agent?.models?.sideQuestion;
-	const model = override?.model ?? route?.model;
-	if (!model) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
-	const spec = { ...model, thinkingLevel: override?.thinkingLevel ?? route?.thinkingLevel };
+	if (!route) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
+	const spec = { ...route.model, thinkingLevel: route.thinkingLevel, allowUnlistedOpenRouterModel: true };
 	if (isSubscriptionProvider(spec.provider)) await refreshConnectionCatalog(spec.provider);
 	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, ["strong"]), { status: 503 });
 	try {

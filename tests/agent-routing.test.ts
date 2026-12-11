@@ -1,85 +1,73 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { resolveAgentRoute } from "../src/core/agent-routing.ts";
-import { sanitizeUserSettings, type UserSettings } from "../src/core/settings.ts";
+import { applyStudyModel, sanitizeUserSettings, STUDY_AGENT_ROLES, STUDY_MODES } from "../src/core/settings.ts";
 import { resolveSessionAgentRoute } from "../src/server/chat-routing.ts";
+import { parseStudyModelsBody } from "../src/server/settings-body.ts";
 import type { ChatRecord } from "../src/core/contracts/chat.ts";
-import { parseAgentRoutingBody } from "../src/server/settings-body.ts";
 
-const teacher = { provider: "openrouter", id: "meta/muse-ember-1.1:free" };
-const legacyExtractor = { provider: "openrouter", id: "legacy/graph:free" };
-const legacyAuditor = { provider: "openrouter", id: "legacy/auditor:free" };
-const source = { version: 1, models: { strong: { model: teacher, thinkingLevel: "high" } }, agent: { models: {
-	extractor: { model: legacyExtractor, thinkingLevel: "off" }, auditor: { model: legacyAuditor, thinkingLevel: "high" },
-} } } satisfies UserSettings;
+const model = { provider: "openrouter", id: "vendor/colliding:free" };
+const manual = { ...model, provider: "claude-code" };
+const direct = { ...model, provider: "deepseek" };
 
-test("disk migration splits only the explicit provider prefix and new writes require a pair", () => {
-	const ref = { provider: "openrouter", id: "meta/muse-ember-1.1:free" };
-	const record = sanitizeUserSettings({ version: 1, agentRouting: {
-		teacher: { model: "openrouter:meta/muse-ember-1.1:free", reasoningEffort: "auto" },
-		vision: { model: "unqualified-model" },
-	} });
-	assert.deepEqual(record?.agentRouting, { teacher: { model: ref, reasoningEffort: "auto" }, vision: {} });
-	for (const model of [ref.id, "openrouter:" + ref.id, { id: ref.id }, { provider: "", id: ref.id }]) {
-		assert.equal(parseAgentRoutingBody({ teacher: { model } }).ok, false);
+test("quick apply produces all 12 exact pins with their mode and role defaults", () => {
+	const studyModels = applyStudyModel(model);
+	const expected = [["low", "low", "low", "low"], ["medium", "medium", "high", "low"], ["high", "medium", "high", "low"]] as const;
+	for (const [i, studyMode] of STUDY_MODES.entries()) {
+		for (const [j, role] of STUDY_AGENT_ROLES.entries()) {
+			const effort = expected[i]![j];
+			assert.deepEqual(studyModels[studyMode]?.[role], { provider: model.provider, model: model.id, reasoningEffort: effort });
+			assert.deepEqual(resolveAgentRoute({ role, studyMode, settings: { studyModels } }), { role, model, studyMode, thinkingLevel: effort });
+		}
 	}
-	assert.deepEqual(parseAgentRoutingBody({ teacher: { model: ref } }), { ok: true, settings: { teacher: { model: ref } } });
+	assert.deepEqual(parseStudyModelsBody(studyModels), { ok: true, settings: studyModels });
+	assert.equal(parseStudyModelsBody({ fast: { practice: { model: model.id, reasoningEffort: "high" } } }).ok, false);
 });
 
-test("each role keeps the explicit provider when provider catalogs share model IDs", () => {
-	const id = "deepseek/deepseek-flash:free";
-	const agentRouting = {
-		teacher: { model: { provider: "openrouter", id } },
-		verifier: { model: { provider: "claude-code", id } },
-		vision: { model: { provider: "custom", id } },
-		extractor: { model: { provider: "deepseek", id } },
-		background: { model: { provider: "custom", id: "deepseek-flash" } },
-	} satisfies UserSettings["agentRouting"];
-	const settings = { version: 1, agentRouting };
-	for (const role of ["teacher", "verifier", "vision", "extractor", "background"] as const) {
-		assert.deepEqual(resolveAgentRoute({ role, studyMode: "fast", settings })?.model, agentRouting[role].model);
+test("legacy settings migrate deterministically and keep exact IDs, leaving unrelated preferences intact", () => {
+	const legacy = {
+		version: 1, general: { studyMode: "deep" }, graph: { extractionLanguage: "vi" }, unknownProperty: 42,
+		models: { strong: { model: direct }, cheap: { model: manual }, vision: { model: direct } },
+		agentRouting: {
+			teacher: { model: `${model.provider}:${model.id}`, reasoningEffort: "auto", fallbacks: [manual] },
+			verifier: { model: manual, reasoningEffort: "high" },
+			extractor: { model: direct },
+			background: { model }, baseline: direct, openrouterFreeOnly: true,
+		},
+	};
+	const settings = sanitizeUserSettings(legacy);
+	assert.ok(settings);
+	assert.equal(settings.agentRouting, undefined);
+	assert.equal(settings.unknownProperty, 42);
+	assert.deepEqual(settings.graph, legacy.graph);
+	assert.deepEqual(sanitizeUserSettings(settings), settings);
+	for (const [role, ref] of [["teaching", model], ["probing", model], ["practice", manual], ["background", direct]] as const) {
+		assert.deepEqual(resolveAgentRoute({ role, studyMode: "deep", settings })?.model, ref);
 	}
-	assert.deepEqual(resolveAgentRoute({ role: "verifier", studyMode: "deep", settings, hasVisualInput: true })?.model, agentRouting.vision.model);
+	const fallback = sanitizeUserSettings({ version: 1, models: legacy.models, agentRouting: { teacher: { model: {} }, extractor: null } });
+	assert.deepEqual(resolveAgentRoute({ role: "background", studyMode: "balanced", settings: fallback })?.model, manual);
+	assert.deepEqual(resolveAgentRoute({ role: "practice", studyMode: "balanced", settings: fallback })?.model, direct);
+	assert.equal(sanitizeUserSettings({ version: 1, studyModels: { fast: { teaching: null }, deep: 5 } })?.studyModels?.fast?.teaching, undefined);
 });
 
-test("five roles inherit existing pins, including distinct legacy Graph audit settings", () => {
-	const settings = sanitizeUserSettings(source);
-	assert.deepEqual(settings, source);
-	const base = { studyMode: "balanced", settings } as const;
-	for (const role of ["teacher", "verifier", "vision"] as const) {
-		assert.deepEqual(resolveAgentRoute({ ...base, role }), { role, model: teacher, thinkingLevel: "medium" });
-	}
-	assert.deepEqual(resolveAgentRoute({ ...base, role: "extractor" }), { role: "extractor", model: legacyExtractor, thinkingLevel: "off" });
-	assert.deepEqual(resolveAgentRoute({ ...base, role: "extractor", legacyWorkload: "auditor" }), { role: "extractor", model: legacyAuditor, thinkingLevel: "high" });
-	assert.deepEqual(resolveAgentRoute({ ...base, role: "background" }), { role: "background", model: legacyExtractor, thinkingLevel: "off" });
-	assert.equal(resolveAgentRoute({ ...base, role: "background", settings: { version: 1, models: source.models } })?.model.id, teacher.id);
-	assert.equal(resolveAgentRoute({ role: "teacher", studyMode: "balanced" }), undefined);
-});
-
-test("explicit pins and manual effort override inherited choices without normalizing the model ID", () => {
-	const settings = { ...source, agentRouting: {
-		teacher: { model: { provider: "openrouter", id: "fixture/teacher:free" }, reasoningEffort: "auto" },
-		verifier: { model: { provider: "openrouter", id: "fixture/check:free" }, reasoningEffort: "high" },
-		vision: { model: { provider: "openrouter", id: "fixture/image:free" } },
-		extractor: { model: { provider: "openrouter", id: "fixture/graph:free" }, reasoningEffort: "auto" },
-		background: { model: { provider: "openrouter", id: "fixture/background:free" }, reasoningEffort: "low" },
-	} } satisfies UserSettings;
-	for (const [studyMode, thinkingLevel] of [["fast", "low"], ["balanced", "medium"], ["deep", "high"]] as const) {
-		assert.deepEqual(resolveAgentRoute({ role: "teacher", studyMode, settings, sessionModelOverride: teacher }), { role: "teacher", model: teacher, thinkingLevel });
-		assert.equal(resolveAgentRoute({ role: "extractor", studyMode, settings, legacyWorkload: "auditor" })?.thinkingLevel, thinkingLevel);
-	}
-	const verifier = resolveAgentRoute({ role: "verifier", studyMode: "fast", settings, sessionReasoningOverride: "auto", sessionModelOverride: teacher });
-	assert.equal(verifier?.model.id, "fixture/check:free");
-	assert.equal(verifier?.thinkingLevel, "low");
-	const vision = resolveAgentRoute({ role: "verifier", studyMode: "deep", settings, hasVisualInput: true, sessionReasoningOverride: "off" });
-	assert.deepEqual(vision, { role: "vision", model: { provider: "openrouter", id: "fixture/image:free" }, thinkingLevel: "off" });
-	assert.equal(resolveAgentRoute({ role: "vision", studyMode: "deep", settings, legacyWorkload: "pdfReader" })?.model.id, "fixture/image:free");
-	assert.equal(resolveAgentRoute({ role: "background", studyMode: "deep", settings })?.model.id, "fixture/background:free");
-});
-
-test("deep checks route to Verifier while deep teaching stays with Teacher", () => {
-	const record: ChatRecord = { id: "chat", title: "fixture", createdAt: "", updatedAt: "", messages: [], settings: { studyMode: "deep" } };
-	const settings = { ...source, agentRouting: { verifier: { model: { provider: "openrouter", id: "fixture/check:free" } } } };
-	assert.equal(resolveSessionAgentRoute(record, { type: "text", text: "Explain." }, settings)?.role, "teacher");
-	assert.equal(resolveSessionAgentRoute(record, { type: "plugin-problem-submission", problemId: "fixture", occurrence: { messageId: "assistant", toolCallId: "fixture", contentIndex: 0, toolName: "problem" }, submission: {} }, settings)?.role, "verifier");
+test("diagnosis, teaching, checks and practice use the current mode and old manual pins are preserved", () => {
+	const studyModels = applyStudyModel(model);
+	studyModels.deep!.teaching = { provider: direct.provider, model: direct.id, reasoningEffort: "medium" };
+	studyModels.deep!.practice = { provider: manual.provider, model: manual.id, reasoningEffort: "high" };
+	const settings = { version: 1, studyModels };
+	const record = { kind: "teach", messages: [], settings: { studyMode: "deep" } } as unknown as ChatRecord;
+	const input = { type: "text", text: "Example" } as const;
+	assert.equal(resolveSessionAgentRoute(record, input, settings)?.role, "probing");
+	const teaching = { ...record, messages: [
+		{ ...fauxAssistantMessage([fauxToolCall("probe_done", {}, { id: "probe-call" })], { stopReason: "toolUse" }), id: "assistant" },
+		{ role: "toolResult" as const, id: "result", toolCallId: "probe-call", toolName: "probe_done", content: [], isError: false, timestamp: 1 },
+	] };
+	assert.deepEqual(resolveSessionAgentRoute(teaching, input, settings)?.model, direct);
+	assert.equal(resolveSessionAgentRoute(teaching, { type: "answer", toolCallId: "question", answer: { kind: "quiz", questionText: "Example", dontKnow: true, answers: [], answeredAt: "2026-12-11T00:00:00Z" } }, settings)?.role, "probing");
+	assert.deepEqual(resolveSessionAgentRoute({ ...teaching, kind: "practice" }, input, settings)?.model, manual);
+	const pinned = { ...teaching, settings: { studyMode: "fast", model: manual, thinkingLevel: "off" } } as ChatRecord;
+	assert.equal(resolveSessionAgentRoute(pinned, input, settings)?.thinkingLevel, "off");
+	assert.deepEqual(resolveSessionAgentRoute(pinned, input, settings)?.model, manual);
+	assert.deepEqual(resolveAgentRoute({ role: "background", studyMode: "fast", settings, sessionModelOverride: manual })?.model, model);
 });

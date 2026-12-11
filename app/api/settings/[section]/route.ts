@@ -30,7 +30,7 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, type AgentRoutingSettings, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
+import { isBuiltinThemeId, type StudyModelsSettings, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -40,7 +40,7 @@ import {
 	effectiveSettings,
 	fileAccessConfigurationError,
 	promptOverrides,
-	prepareAgentRoutingSettings,
+	prepareStudyModelSettings,
 	readSettingsRecord,
 	refreshWorkerRequestAdmission,
 	themeStore,
@@ -73,8 +73,8 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	const record = readSettingsRecord() ?? { version: 1 };
 	let agentHealed: AgentSettings | undefined;
 	let routingRecord: typeof record | undefined;
-	if (section === "agentRouting") {
-		const verdict = prepareAgentRoutingSettings(parsed.settings as AgentRoutingSettings, record);
+	if (section === "studyModels") {
+		const verdict = prepareStudyModelSettings(parsed.settings as StudyModelsSettings, record);
 		if (!verdict.ok) return Response.json({ error: verdict.error }, { status: 400 });
 		routingRecord = verdict.settings;
 	}

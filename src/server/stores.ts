@@ -17,6 +17,7 @@ import { themeStore } from "../store/themes.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { syncCustomProvider } from "./custom-provider.ts";
 import { configureWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
+import { configureGenzshopModelSource } from "../agent/genzshop.ts";
 import { configureClaudeCodeModelSource } from "../agent/claude-code/provider.ts";
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
@@ -51,6 +52,7 @@ export function readOpenRouterMaxOutputTokens() {
 // Runtime policy is supplied at the composition root, never imported by agents.
 configureWorkerRequestAdmission(() => effectiveSettings().agent.workerRequestConcurrency);
 configureClaudeCodeModelSource(() => settingsStore.readSettings()?.claudeCode?.manualModels ?? []);
+configureGenzshopModelSource(() => settingsStore.readSettings()?.genzshop?.manualModels ?? []);
 
 // Boot: register the custom endpoint (when configured) into piModels(); the
 // POST /api/custom-provider route re-syncs after every connect.

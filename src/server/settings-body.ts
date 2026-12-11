@@ -34,7 +34,7 @@ import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
 import { isGraphExtractionLanguage, isNotesExtractionConcurrency, isOpenRouterMaxOutputTokens, isStudyMode, normalizeBaseUrl, OPENROUTER_MAX_OUTPUT_TOKENS, sanitizeDictationSettings } from "../core/settings.ts";
-import { AGENT_ROUTE_FALLBACK_LIMIT, AGENT_ROUTING_ROLES, isAgentModelRef, isAgentRecommendationStrategy, isRoutingReasoningEffort, sameAgentModel, type AgentRoutingSettings } from "../core/settings.ts";
+import { STUDY_AGENT_ROLES, STUDY_MODES, isStudyModelSlot, type StudyModelsSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -96,41 +96,25 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-export function parseAgentRoutingBody(body: unknown): SettingsBodyResult<AgentRoutingSettings> {
+export function parseStudyModelsBody(body: unknown): SettingsBodyResult<StudyModelsSettings> {
 	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Cấu hình định tuyến phải là một đối tượng." };
-	const settings: AgentRoutingSettings = {};
-	const { baseline, strategy, allowPaidBaselineFallback, openrouterFreeOnly } = raw;
-	if (baseline !== undefined) {
-		if (!isAgentModelRef(baseline)) return { ok: false, error: "Hãy chọn nhà cung cấp và mô hình Baseline." };
-		settings.baseline = { provider: baseline.provider, id: baseline.id };
-	}
-	if (strategy !== undefined) {
-		if (!isAgentRecommendationStrategy(strategy)) return { ok: false, error: "Chiến lược gợi ý không hợp lệ." };
-		settings.strategy = strategy;
-	}
-	if (allowPaidBaselineFallback !== undefined) {
-		if (typeof allowPaidBaselineFallback !== "boolean") return { ok: false, error: "Tùy chọn dự phòng Baseline không hợp lệ." };
-		settings.allowPaidBaselineFallback = allowPaidBaselineFallback;
-	}
-	if (openrouterFreeOnly !== undefined) {
-		if (typeof openrouterFreeOnly !== "boolean") return { ok: false, error: "Tùy chọn lọc mô hình OpenRouter không hợp lệ." };
-		settings.openrouterFreeOnly = openrouterFreeOnly;
-	}
-	for (const role of AGENT_ROUTING_ROLES) {
-		if (raw[role] === undefined) continue;
-		const row = asRecord(raw[role]);
-		if (!row) return { ok: false, error: "Cấu hình vai trò không hợp lệ." };
-		const { model, reasoningEffort, fallbacks } = row;
-		if (model !== undefined && !isAgentModelRef(model)) return { ok: false, error: "Hãy chọn nhà cung cấp và mô hình từ danh mục." };
-		if (reasoningEffort !== undefined && !isRoutingReasoningEffort(reasoningEffort)) return { ok: false, error: "Mức suy luận không hợp lệ." };
-		settings[role] = { ...(model ? { model: { provider: model.provider, id: model.id } } : {}), ...(isRoutingReasoningEffort(reasoningEffort) ? { reasoningEffort } : {}) };
-		if (fallbacks === undefined) continue;
-		if (!Array.isArray(fallbacks) || fallbacks.length > AGENT_ROUTE_FALLBACK_LIMIT || !fallbacks.every(isAgentModelRef)
-			|| fallbacks.some((ref, index) => fallbacks.slice(0, index).some((previous) => sameAgentModel(ref, previous)))) {
-			return { ok: false, error: "Mỗi vai trò có tối đa hai mô hình dự phòng khác nhau, cùng nhà cung cấp tương ứng." };
+	if (!raw) return { ok: false, error: "Cấu hình mô hình phải là một đối tượng." };
+	const settings: StudyModelsSettings = {};
+	for (const mode of STUDY_MODES) {
+		if (raw[mode] === undefined) continue;
+		const row = asRecord(raw[mode]);
+		if (!row) return { ok: false, error: "Cấu hình chế độ học không hợp lệ." };
+		const slots: NonNullable<StudyModelsSettings[typeof mode]> = {};
+		for (const role of STUDY_AGENT_ROLES) {
+			if (row[role] === undefined) continue;
+			const slot = row[role];
+			if (!isStudyModelSlot(slot)) {
+				return { ok: false, error: "Hãy chọn nhà cung cấp, mô hình và mức suy luận cho vai trò." };
+			}
+			const { provider, model, reasoningEffort } = slot;
+			slots[role] = { provider, model, reasoningEffort };
 		}
-		settings[role].fallbacks = fallbacks.filter((ref) => !sameAgentModel(ref, model)).map(({ provider, id }) => ({ provider, id }));
+		settings[mode] = slots;
 	}
 	return { ok: true, settings };
 }
@@ -493,13 +477,6 @@ export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<Model
 		}
 		const parsed = parseRoleOverride(raw[key], key);
 		if (!parsed.ok) return { ok: false, error: parsed.error };
-		// BYOK (owner, 2026-09-22): a slot IS a model choice — no factory
-		// floor exists, so a thinkingLevel alone can never run; every slot
-		// write must carry the model (the level is an optional rider). An
-		// absent slot key clears the tier (replace-whole section).
-		if (!parsed.override.model) {
-			return { ok: false, error: `slot "${key}" must set a model (thinkingLevel alone cannot run — absent slot = unset)` };
-		}
 		const slot: ModelSlot = parsed.override;
 		const retention = (raw[key] as Record<string, unknown>).cacheRetention;
 		if (retention !== undefined) {
@@ -507,6 +484,9 @@ export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<Model
 				return { ok: false, error: `${key}.cacheRetention must be none, short, or long` };
 			}
 			slot.cacheRetention = retention as ModelSlot["cacheRetention"];
+		}
+		if (!slot.model && (slot.cacheRetention === undefined || slot.thinkingLevel !== undefined)) {
+			return { ok: false, error: `slot "${key}" must set a model or a cache-retention preference` };
 		}
 		settings[key as (typeof MODEL_SLOTS)[number]] = slot;
 	}
@@ -604,7 +584,7 @@ export const SETTINGS_SECTIONS = {
 	general: parseGeneralSettingsBody,
 	chat: parseSettingsBody,
 	agent: parseAgentSettingsBody,
-	agentRouting: parseAgentRoutingBody,
+	studyModels: parseStudyModelsBody,
 	appearance: parseAppearanceSettingsBody,
 	graph: parseGraphSettingsBody,
 	compaction: parseCompactionSettingsBody,

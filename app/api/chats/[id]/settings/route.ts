@@ -1,7 +1,6 @@
-import { resolveAgentRoute, resolveStudyMode } from "@/src/core";
+import { resolveAgentRoute, resolveStudyMode, sessionAgentRole } from "@/src/core";
 import {
 	clampChatLevel,
-	effectiveSettings,
 	getChat,
 	parseSettingsBody,
 	resolveSubjectAssignment,
@@ -48,7 +47,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 		return Response.json({ settings, subjectId: subjectId === undefined ? chat.subjectId ?? null : subjectId });
 	}
 
-	const verdict = validateChatSettings(parsed.settings);
+	const verdict = validateChatSettings(parsed.settings, chat.settings?.model);
 	if (!verdict.ok) {
 		return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 	}
@@ -63,10 +62,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 		...(parsed.settings.interleave === undefined && chat.settings?.interleave !== undefined ? { interleave: chat.settings.interleave } : {}),
 	};
 	const route = resolveAgentRoute({
-		role: chat.kind === "practice" ? "verifier" : "teacher",
+		role: sessionAgentRole(chat),
 		studyMode: resolveStudyMode(next), settings: stores.settingsStore.readSettings(), sessionModelOverride: next.model,
 	});
-	const settings = clampChatLevel(next, effectiveSettings().models.strong, route?.model);
+	const settings = clampChatLevel(next, null, route?.model);
 	stores.chatStore.saveSettings(id, settings, subjectId);
 	return Response.json({ settings, subjectId: subjectId === undefined ? chat.subjectId ?? null : subjectId });
 }

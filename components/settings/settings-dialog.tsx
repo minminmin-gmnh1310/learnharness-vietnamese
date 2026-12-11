@@ -55,8 +55,7 @@ import { UpdateSettings } from "./update-settings.tsx";
 import { BackupSettings } from "./backup-settings.tsx";
 import { StudyModeSelect } from "@/components/study-mode-control";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
-import { AgentRoutingSettingsPanel } from "./agent-routing-settings.tsx";
-import type { ModelsSettings } from "@/src/core";
+import { StudyModelSettings } from "./study-model-settings.tsx";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { KeysSection } from "./keys-section.tsx";
@@ -75,7 +74,6 @@ import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 const SECTIONS = [
 	{ id: "keys", label: "Providers", icon: KeyIcon },
 	{ id: "agent", label: "Agent", icon: BotIcon },
-	{ id: "agentRouting", label: "Định tuyến Agent", icon: WaypointsIcon },
 	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
 	{ id: "graph", label: "Graph", icon: WaypointsIcon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
@@ -319,7 +317,7 @@ export function SettingsDialogBody({
 	 *  schema mistake caught by the validation surface). */
 	const write = useCallback(
 		async (
-			section: "general" | "agent" | "agentRouting" | "models" | "appearance" | "graph" | "compaction",
+			section: "general" | "agent" | "studyModels" | "models" | "appearance" | "graph" | "compaction",
 			body: object,
 			confirms?: (stored: UserSettings) => boolean,
 		): Promise<boolean> => {
@@ -575,25 +573,20 @@ export function SettingsDialogBody({
 									<KeysSection initialRow={initialRow ?? undefined} />
 								</SettingsSection>
 							)}
-							{active === "agentRouting" && (
-								<SettingsSection title="Định tuyến Agent" testid="section-agentRouting">
-									<AgentRoutingSettingsPanel settings={record} save={(next) => write("agentRouting", next)} />
-								</SettingsSection>
-							)}
 							{active === "agent" && (
 								<SettingsSection
 									title="Agent"
 									testid="section-agent"
 								>
+									<StudyModelSettings settings={record.studyModels} defaultStudyMode={resolveStudyMode(record.general)}
+										cliEnabled={record.claudeCode?.enabled} save={(next) => write("studyModels", next)} />
 									<AgentSection
 										agent={record.agent}
 										fileAccessError={fileAccessError}
 										models={record.models}
+										onModelsChange={(next) => void write("models", next)}
 										graph={record.graph}
 										compaction={record.compaction}
-										onModelsChange={(next: ModelsSettings) =>
-											void write("models", next)
-										}
 										onSectionChange={(next, confirms) =>
 											write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))
 										}

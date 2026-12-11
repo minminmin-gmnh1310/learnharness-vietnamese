@@ -1,13 +1,4 @@
-/**
- * POST /api/chats pins the configured Teacher model at birth. The Strong
- * slot supplies the model for users without a Teacher pin. Reasoning
- * follows the current study mode until explicitly set.
- *
- * This pin drives the actual route handler (framework-free
- * Request/Response) under an isolated LH_DATA_DIR — the seam must be set
- * before the first import that transitively loads config.ts, so every
- * app-module import is dynamic (the prompt-overrides discipline).
- */
+/** Session creation stores study mode and leaves model resolution to the current role. */
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -37,80 +28,15 @@ function post(options: { studyMode?: unknown; kind?: "practice" } = {}): Promise
 	}));
 }
 
-describe("POST /api/chats — the birth stamp", () => {
-	it("stamps the legacy Strong model and leaves the study mode in charge of reasoning", async () => {
-		writeSettings({
-			version: 1,
-			models: {
-				strong: {
-					model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
-					thinkingLevel: "low",
-				},
-			},
-		});
-		const res = await post();
-		assert.equal(res.status, 200);
-		const { id } = (await res.json()) as { id: string };
-		const record = chatStore.getChat(id);
-		assert.ok(record);
-		assert.deepEqual(record.settings, {
-			studyMode: "balanced",
-			model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
-		});
-	});
-
-	it("stamps the study mode even before a model is configured", async () => {
-		fs.rmSync(path.join(TMP_DATA, "settings.json"), { force: true });
-		assert.equal(readSettings(), null);
-		const res = await post();
-		assert.equal(res.status, 200);
-		const { id } = (await res.json()) as { id: string };
-		const record = chatStore.getChat(id);
-		assert.ok(record);
-		assert.deepEqual(record.settings, { studyMode: "balanced" });
-	});
-
-	it("keeps new sessions on automatic reasoning when the Strong slot has no level", async () => {
-		writeSettings({
-			version: 1,
-			models: { strong: { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } } },
-		});
-		const res = await post();
-		const { id } = (await res.json()) as { id: string };
-		const record = chatStore.getChat(id);
-		assert.ok(record);
-		assert.equal(record.settings?.thinkingLevel, undefined);
-		assert.deepEqual(record.settings, { studyMode: "balanced", model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
-	});
-
-	it("prefers the configured Teacher model while preserving its free suffix", async () => {
-		writeSettings({ version: 1, agentRouting: { teacher: { model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" } } } });
-		const { id } = (await (await post()).json()) as { id: string };
-		assert.deepEqual(chatStore.getChat(id)?.settings, {
-			studyMode: "balanced", model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" },
-		});
-	});
-
-	it("changing the strong slot afterward NEVER touches existing sessions — the stamp is a copy, not a live view", async () => {
-		writeSettings({
-			version: 1,
-			models: { strong: { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "low" } },
-		});
-		const first = (await (await post()).json()) as { id: string };
-		writeSettings({
-			version: 1,
-			models: { strong: { model: { provider: "openai", id: "gpt-6-luna" }, thinkingLevel: "low" } },
-		});
-		const second = (await (await post()).json()) as { id: string };
-		// The pre-change session keeps its stamp; the post-change session
-		// carries the new default. This is the regression pin for the
-		// reported bug (2026-09-28): both UIs showed the strong slot while
-		// every chat ran a fossil stamp.
-		const firstRecord = chatStore.getChat(first.id);
-		const secondRecord = chatStore.getChat(second.id);
-		assert.ok(firstRecord && secondRecord);
-		assert.equal(firstRecord.settings?.model?.id, "z-ai/glm-5.3-flash");
-		assert.equal(secondRecord.settings?.model?.id, "gpt-6-luna");
+describe("POST /api/chats loads live role settings for new sessions", () => {
+	it("keeps an explicit old pin while new records follow the current mode and role", async () => {
+		const model = { provider: "openrouter", id: "meta/muse-ember-1.1:free" };
+		writeSettings({ version: 1, agentRouting: { teacher: { model } } });
+		const existing = chatStore.createChat("old", undefined, { model });
+		const { id } = await (await post({ studyMode: "deep" })).json() as { id: string };
+		assert.deepEqual(chatStore.getChat(id)?.settings, { studyMode: "deep" });
+		assert.equal(readSettings()?.studyModels?.deep?.probing?.model, model.id);
+		assert.deepEqual(chatStore.getChat(existing.id)?.settings?.model, model);
 	});
 });
 

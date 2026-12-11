@@ -15,8 +15,9 @@ import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { lazyApi, lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
-import { DEFAULT_THINKING_ORDER, OPENROUTER_MAX_OUTPUT_TOKENS } from "../core/settings.ts";
-import type { OpenRouterFreeModel } from "../core/openrouter-ranking.ts";
+import { DEFAULT_THINKING_ORDER, isMappedModelId, OPENROUTER_MAX_OUTPUT_TOKENS } from "../core/settings.ts";
+import { GENZSHOP_PROVIDER } from "../core/auth-keys.ts";
+import { createGenzshopProvider, streamGenzshop } from "./genzshop.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
@@ -61,54 +62,18 @@ export type { ThinkingLevel };
 // Route handlers can have separate module instances in Next.js. All of
 // their collections see the same validated overlay without changing auth.
 const CATALOG_KEY = Symbol.for("lh.model-catalog-overlay");
-const OPENROUTER_KEY = Symbol.for("lh.openrouter-discovered-models");
 const catalogGlobal = globalThis as typeof globalThis & {
 	[CATALOG_KEY]?: ReadonlyMap<string, readonly Model<Api>[]>;
-	[OPENROUTER_KEY]?: ReadonlyMap<string, OpenRouterFreeModel>;
 };
 
 export function setModelCatalogOverlay(models: ReadonlyMap<string, readonly Model<Api>[]>): void {
 	catalogGlobal[CATALOG_KEY] = models;
 }
 
-export function setDiscoveredOpenRouterModels(models: readonly OpenRouterFreeModel[]): void {
-	catalogGlobal[OPENROUTER_KEY] = new Map(models.map((model) => [model.id, model]));
-}
-
 type CatalogModel = ReturnType<NonNullable<Provider["getAllModels"]>>[number];
 
-function withDiscoveredModels(models: readonly CatalogModel[]): CatalogModel[] {
-	const discovered = catalogGlobal[OPENROUTER_KEY];
-	if (!discovered?.size) return [...models];
-	const registered = new Map(models.map((model) => [model.id, model]));
-	for (const entry of discovered.values()) {
-		const existing = registered.get(entry.id);
-		if (existing && !("reasoning" in existing)) continue;
-		const input: Model<Api>["input"] = entry.supportsVision ? ["text", "image"] : ["text"];
-		const model: Model<Api> = existing ? { ...existing, input } : {
-			id: entry.id, name: entry.name, provider: "openrouter", api: "openai-completions",
-			baseUrl: "https://openrouter.ai/api/v1", reasoning: entry.supportsReasoning,
-			compat: { thinkingFormat: "openrouter" }, input,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: entry.contextLength, maxTokens: entry.maxCompletionTokens ?? OPENROUTER_MAX_OUTPUT_TOKENS,
-		};
-		registered.set(entry.id, entry.supportsReasoning ? {
-			...model, reasoning: true, api: "openai-completions", baseUrl: "https://openrouter.ai/api/v1",
-			compat: { ...(model.api === "openai-completions" ? model.compat : {}), thinkingFormat: "openrouter" },
-			thinkingLevelMap: {
-				...model.thinkingLevelMap, low: "low", medium: "medium", high: "high",
-				...(entry.reasoningMandatory ? { off: null } : {}),
-			},
-		} : model);
-	}
-	return [...registered.values()];
-}
-
 function withCatalogOverlay(provider: Provider): Provider {
-	const merged = (base: readonly CatalogModel[]) => {
-		const models = [...base, ...(catalogGlobal[CATALOG_KEY]?.get(provider.id) ?? [])];
-		return provider.id === "openrouter" ? withDiscoveredModels(models) : models;
-	};
+	const merged = (base: readonly CatalogModel[]) => [...base, ...(catalogGlobal[CATALOG_KEY]?.get(provider.id) ?? [])];
 	return {
 		...provider,
 		getModels: () => merged(provider.getModels()).filter((model): model is Model<Api> => "reasoning" in model),
@@ -155,14 +120,22 @@ export function piModels() {
 				: provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
+		collection.setProvider(createGenzshopProvider());
 	}
 	providerSource?.sync(collection);
 	return collection;
 }
 
-/** OpenRouter API key (BYOK); tests never read this — they inject engines. */
-export function openRouterApiKey(): string | undefined {
-	return process.env.OPENROUTER_API_KEY || undefined;
+/** Manual OpenRouter IDs keep their exact spelling. Unknown capabilities are
+ *  conservative until the bundled or explicitly refreshed catalog supplies them. */
+export function manualOpenRouterModel(id: string): Model<"openai-completions"> | undefined {
+	if (!isMappedModelId(id)) return;
+	return {
+		id, name: id, provider: "openrouter", api: "openai-completions", baseUrl: "https://openrouter.ai/api/v1",
+		input: ["text"], reasoning: false, contextWindow: 32_768, maxTokens: OPENROUTER_MAX_OUTPUT_TOKENS,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		compat: { thinkingFormat: "openrouter" },
+	};
 }
 
 /** A fully-resolved model pin — the shape every engine now comes from:
@@ -174,6 +147,8 @@ export interface ResolvedModelSpec {
 	provider: string;
 	id: string;
 	thinkingLevel?: ThinkingLevel;
+	/** A previously saved explicit OpenRouter pin may outlive the bundled catalog. */
+	allowUnlistedOpenRouterModel?: boolean;
 }
 
 /** The first entry of the baked default order the model supports (owner,
@@ -260,7 +235,8 @@ export function piEngineForSpec(
 ): PiEngine {
 	const models: Models = piModels();
 	const nativeId = nativeSubscriptionId(spec.provider);
-	const registeredModel = spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
+	const registeredModel = spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id)
+		: models.getModel(spec.provider, spec.id) ?? (spec.provider === "openrouter" && spec.allowUnlistedOpenRouterModel ? manualOpenRouterModel(spec.id) : undefined);
 	const custom = providerSource?.isCustom(spec.provider) ?? false;
 	// Custom endpoint owners authorize image attempts independently of sparse
 	// discovery metadata. Never promote the registered/catalog capabilities.
@@ -316,8 +292,10 @@ export function piEngineForSpec(
 			}
 			const purpose = typeof background === "function" ? background : () => background;
 			if (spec.provider === "openrouter") {
-				const discovered = catalogGlobal[OPENROUTER_KEY]?.get(model.id);
-				return streamOpenRouter(models.streamSimple.bind(models), model, context, requestOptions, purpose(), openRouterOutput, discovered);
+				return streamOpenRouter(models.streamSimple.bind(models), model, context, requestOptions, purpose(), openRouterOutput);
+			}
+			if (spec.provider === GENZSHOP_PROVIDER.id && model.api === "anthropic-messages") {
+				return streamGenzshop(model as Model<"anthropic-messages">, context, requestOptions, openRouterOutput?.studyMode);
 			}
 			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's

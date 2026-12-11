@@ -189,6 +189,26 @@ describe("pdf-reader loop (faux engine)", () => {
 		assert.notEqual(result.brief, "The answer is 42, trust me.");
 	});
 
+	it("a text-only model can still extract pages and receives a Vietnamese notice when it requests a render", async () => {
+		const headless = fakeHeadless();
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "1" }, { id: "render" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1" }, { id: "extract" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Đã đọc văn bản (p. 1).")]),
+		]);
+		engine.model = { ...engine.model, input: ["text"] };
+		const stream = engine.streamFn;
+		let notice = false;
+		engine.streamFn = (model, context, options) => {
+			notice ||= JSON.stringify(context.messages).includes("không hỗ trợ ảnh PDF");
+			return stream(model, context, options);
+		};
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "Đọc trang 1." }, { engine, headless });
+		assert.equal(notice, true);
+		assert.deepEqual(headless.calls, []);
+		assert.deepEqual(result.pagesRead, [1]);
+	});
+
 	it("the render path: images ride a user message after tool results; pages counted", async () => {
 		const headless = fakeHeadless();
 		const engine = fauxEngine([

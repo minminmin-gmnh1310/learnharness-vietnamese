@@ -73,7 +73,7 @@ import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores } from "./stores.ts";
 import { resolveStudyMode } from "../core/settings-resolution.ts";
-import { resolveAgentRoute } from "../core/agent-routing.ts";
+import { resolveAgentRoute, sessionAgentRole } from "../core/agent-routing.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -264,7 +264,7 @@ export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean
 	if (agent?.state?.model) return connectionBackgroundAllowed(agent.state.model.provider);
 	const chat = stores.chatStore.getChat(chatId);
 	const provider = resolveAgentRoute({
-		role: chat?.kind === "practice" ? "verifier" : "teacher", studyMode: resolveStudyMode(chat?.settings),
+		role: chat ? sessionAgentRole(chat, { type: "steers" }) : "probing", studyMode: resolveStudyMode(chat?.settings),
 		settings: stores.settingsStore.readSettings(), sessionModelOverride: chat?.settings?.model,
 	})?.model.provider;
 	return connectionBackgroundAllowed(provider);
@@ -373,6 +373,13 @@ export function reconcileUserSteers(chatId: string, persisted: readonly LhMessag
 
 /** Clear the live agent at settlement — MUST run before settleSteers so the
  *  reconciliation's re-pump can never hand a marker to the dying agent. */
+export function liveAgentModel(chatId: string) {
+	const current = state().liveAgents.get(chatId)?.state;
+	if (!current?.model) return;
+	const { provider, id } = current.model;
+	return { provider, id, thinkingLevel: current.thinkingLevel };
+}
+
 export function unregisterLiveAgent(chatId: string): void {
 	const agent = state().liveAgents.get(chatId);
 	if (agent) state().automaticDeferred.delete(agent);

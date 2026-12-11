@@ -1,6 +1,6 @@
 import { Home } from "@/components/home";
 import { readSettingsRecord } from "@/src/server";
-import { resolveSettings, slotsConfigured } from "@/src/core";
+import { resolveSettings, studyModelsConfigured } from "@/src/core";
 
 // Dynamic: the configured state is server-rendered into the page (the
 // setup CTA's truth on the first frame), and every navigation re-reads
@@ -17,6 +17,6 @@ export default function HomePage() {
 	// section / absent key → factory default on); re-read per navigation.
 	const { graph, general } = resolveSettings(record ?? null);
 	return (
-		<Home initialConfigured={slotsConfigured(record?.models)} rendering={graph.rendering} defaultStudyMode={general.studyMode} />
+		<Home initialConfigured={studyModelsConfigured(record?.studyModels)} rendering={graph.rendering} defaultStudyMode={general.studyMode} />
 	);
 }

@@ -41,11 +41,11 @@ it("keyless settings keep Research interactive while search-engine setup retains
 		await act(async () => {
 			root.render(<InteractionLayersProvider><AgentSection
 				agent={{ tools: { research: true } }}
-				models={undefined}
+
 				graph={undefined}
 				compaction={undefined}
 				onSectionChange={(next) => { written = next; return true; }}
-				onModelsChange={() => {}}
+
 				onCompactionChange={() => true}
 			/></InteractionLayersProvider>);
 		});
@@ -104,8 +104,8 @@ it(`a ${label}-only key enables the engine menu and selecting ${label} saves the
 	const root = createRoot(document.getElementById("root")!);
 	let written: AgentSettings | undefined;
 	try {
-		await act(async () => root.render(<InteractionLayersProvider><AgentSection agent={undefined} models={undefined} graph={undefined} compaction={undefined}
-			onSectionChange={(next) => { written = next; return true; }} onModelsChange={() => {}} onCompactionChange={() => true} /></InteractionLayersProvider>));
+		await act(async () => root.render(<InteractionLayersProvider><AgentSection agent={undefined}graph={undefined} compaction={undefined}
+			onSectionChange={(next) => { written = next; return true; }}onCompactionChange={() => true} /></InteractionLayersProvider>));
 		const trigger = document.querySelector<HTMLButtonElement>('[data-testid="search-engine-trigger"]')!;
 		assert.ok(!trigger.hasAttribute("disabled"));
 		await act(async () => trigger.click());
