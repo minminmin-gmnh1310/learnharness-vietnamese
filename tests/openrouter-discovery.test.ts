@@ -25,7 +25,7 @@ const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { currentOpenRouterCatalog, parseOpenRouterFreeModels, noteOpenRouterFailure, openRouterFailureStatus } = await import("../src/server/openrouter-catalog.ts");
 const { withOpenRouterFailover } = await import("../src/server/openrouter-failover.ts");
-const { piEngineForSpec } = await import("../src/agent/models.ts");
+const { piEngineForSpec, piModels, setModelCatalogOverlay } = await import("../src/agent/models.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
@@ -108,6 +108,17 @@ test("recommendations keep exact provider pairs and rank free backups per role",
 	}
 });
 
+test("recommendations publish the role reasoning defaults for reasoning-capable choices", () => {
+	const catalog = currentOpenRouterCatalog();
+	const reasoningCatalog = { ...catalog, models: catalog.models.map((model) => ({ ...model, supportsReasoning: true })) };
+	const baseline = { provider: "claude-code", id: "mapped/deepseek:v3" };
+	const current = { baseline, teacher: { reasoningEffort: "high" as const } };
+	const first = recommendAgentRoutes(reasoningCatalog, current, "free_first");
+	assert.deepEqual(AGENT_ROUTING_ROLES.map((role) => first[role]?.reasoningEffort), ["auto", "high", "high", "low", "low"]);
+	const hybrid = recommendAgentRoutes(reasoningCatalog, current, "hybrid_baseline", true);
+	assert.deepEqual(hybrid.verifier, { model: baseline, reasoningEffort: "high", fallbacks: undefined });
+});
+
 test("Settings accepts exact baseline and ordered backups and rejects invalid consent or oversized lists", async () => {
 	const save = (body: unknown) => PUT(new Request("http://localhost/api/settings/agentRouting", { method: "PUT", body: JSON.stringify(body) }),
 		{ params: Promise.resolve({ section: "agentRouting" }) });
@@ -120,7 +131,7 @@ test("Settings accepts exact baseline and ordered backups and rejects invalid co
 });
 
 function mockCompletions(t: TestContext, respond: (body: { model: string; max_tokens: number }) => Response) {
-	const seen: { model: string; max_tokens: number; auth: string | null }[] = [];
+	const seen: { model: string; max_tokens: number; auth: string | null; reasoning?: { effort: string; max_tokens?: number } }[] = [];
 	t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
 		const request = new Request(input, init);
 		const body = await request.json();
@@ -134,6 +145,25 @@ function answer() {
 		{ headers: { "content-type": "text/event-stream" } });
 }
 const refuse = (status: number) => Response.json({ error: { code: status, message: "Fixture upstream error" } }, { status });
+
+test("discovery upgrades stale catalog reasoning and sends exact effort without changing the free ID or budget", async (t) => {
+	const discovered = piModels().getModel(primary.provider, primary.id)!;
+	setModelCatalogOverlay(new Map([[primary.provider, [{ ...discovered, reasoning: false, thinkingLevelMap: { low: null, medium: null, high: null } }]]]));
+	t.after(() => setModelCatalogOverlay(new Map()));
+	const seen = mockCompletions(t, () => answer());
+	for (const level of ["low", "medium", "high"] as const) {
+		const engine = piEngineForSpec({ ...primary, thinkingLevel: level }, false);
+		assert.equal(engine.level, level);
+		const response = await engine.streamFn(engine.model, context, {
+			onPayload: (payload) => ({ ...(payload as object), reasoning: { max_tokens: 32_000 } }),
+		}).result();
+		assert.equal(response.stopReason, "stop");
+		const sent = seen.pop();
+		assert.equal(sent?.model, primary.id);
+		assert.equal(sent?.max_tokens, 2048);
+		assert.deepEqual(sent?.reasoning, { effort: level });
+	}
+});
 const reset = () => {
 	for (const ref of [primary, backup]) {
 		noteOpenRouterFailure(ref, 404, 1);
@@ -153,7 +183,7 @@ for (const status of [404, 429, 503]) {
 		const message = await routed.streamFn(routed.model, context).result() as LhMessage;
 		assert.deepEqual(seen.map(({ model, max_tokens }) => [model, max_tokens]), [[heavy.id, 2048], [image.id, 2048]]);
 		assert.equal(message.role, "assistant");
-		assert.deepEqual(message.agentRoute, { role: "teacher", model: backup, failover: { from: primary, status } });
+		assert.deepEqual(message.agentRoute, { role: "teacher", model: backup, reasoningEffort: "medium", failover: { from: primary, status } });
 	});
 }
 
@@ -210,6 +240,8 @@ test("a real chat turn persists the fallback notice and reports the actual provi
 	const turn = runningTurn(chat.id);
 	if (turn) assert.match(await new Response(turn.subscribe()).text(), /"failover"/);
 	assert.deepEqual(seen.map(({ model }) => model), [primary.id, backup.id]);
+	assert.deepEqual(seen.at(-1)?.reasoning, { effort: "medium" });
+	assert.equal(chatStore.getChat(chat.id)?.messages.findLast(({ role }) => role === "assistant")?.agentRoute?.reasoningEffort, "medium");
 	assert.deepEqual(chatStore.getChat(chat.id)?.messages.findLast(({ role }) => role === "assistant")?.agentRoute?.failover,
 		{ from: primary, status: 429 });
 });

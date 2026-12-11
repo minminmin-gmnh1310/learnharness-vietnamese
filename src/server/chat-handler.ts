@@ -43,7 +43,7 @@ import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
-import { resolveAgentRoute, type ResolvedAgentRoute } from "../core/agent-routing.ts";
+import { resolveAgentRoute, type AgentRouteMetadata, type ResolvedAgentRoute } from "../core/agent-routing.ts";
 import { withOpenRouterFailover } from "./openrouter-failover.ts";
 import { restoreOpenRouterCatalog } from "./openrouter-catalog.ts";
 import type { ChatRecord } from "../core/contracts/chat.ts";
@@ -378,7 +378,7 @@ export async function handleChatInput(
 	}
 	const conversation = { ...route.model, thinkingLevel: route.thinkingLevel };
 	const teacherPin = routingSettings?.agentRouting?.teacher?.model;
-	const agentRoute = {
+	const agentRoute: AgentRouteMetadata = {
 		role: route.role, model: route.model,
 		...(route.role === "teacher" && sameAgentModel(teacherPin, route.model) ? { showBadge: true as const } : {}),
 	};
@@ -431,6 +431,7 @@ export async function handleChatInput(
 		conversationEngine = routedEngine(route, () => callPurpose.background, lifecycle, route.role === "vision" ? "vision" : "strong", openRouterOutput);
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
+	if (conversationEngine.model.reasoning) agentRoute.reasoningEffort = conversationEngine.level;
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
 	const capturedRoute = JSON.stringify(route);
 	try {

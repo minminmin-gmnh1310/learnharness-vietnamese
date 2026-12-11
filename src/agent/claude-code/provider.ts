@@ -24,12 +24,23 @@ export const CLAUDE_CODE_MODELS: readonly Model<Api>[] = [
 	{ ...SHARED_MODEL_FIELDS, id: "fable", name: "Claude Fable" },
 ];
 
+let mappedModels: () => readonly string[] = () => [];
+
+export function configureClaudeCodeModelSource(readModels: () => readonly string[]): void {
+	mappedModels = readModels;
+}
+
 export function createClaudeCodeProvider(streamSimple: StreamFunction<Api, SimpleStreamOptions>): Provider {
-	return createProvider({
+	const getModels = (): readonly Model<Api>[] => [
+		...CLAUDE_CODE_MODELS,
+		...mappedModels().filter((id) => !CLAUDE_CODE_MODELS.some((model) => model.id === id))
+			.map((id) => ({ ...SHARED_MODEL_FIELDS, id, name: id })),
+	];
+	return { ...createProvider({
 		id: CLAUDE_CODE_PROVIDER,
 		name: "Claude Code",
 		auth: { apiKey: { name: "Claude Code CLI", resolve: async () => ({ auth: {}, source: "claude CLI" }) } },
 		models: CLAUDE_CODE_MODELS,
 		api: { stream: streamSimple, streamSimple },
-	});
+	}), getModels, getAllModels: getModels };
 }

@@ -6,10 +6,11 @@ import test, { after, type TestContext } from "node:test";
 
 const testData = mkdtempSync(join(tmpdir(), "lh-cli-opt-in-data-"));
 process.env.LH_DATA_DIR = testData;
+process.env.LH_AUTH_FILE = join(testData, "auth.json");
 after(() => rmSync(testData, { recursive: true, force: true }));
 const { SETTINGS_FILE } = await import("../config.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
-const { sanitizeUserSettings, providerKeyMissing } = await import("../src/core/settings.ts");
+const { AGENT_ROUTING_ROLES, sanitizeUserSettings, providerKeyMissing } = await import("../src/core/settings.ts");
 const { parseClaudeCodeSettingsBody } = await import("../src/server/settings-body.ts");
 const { claudeCodeAvailable, claudeCodeEnabled } = await import("../src/server/claude-code-config.ts");
 const { claudeCodeInstallationResponse } = await import("../src/server/claude-code.ts");
@@ -20,6 +21,9 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { createJobRunner } = await import("../src/agent/subagents/runner.ts");
 const { CLAUDE_CODE_MODELS } = await import("../src/agent/claude-code/provider.ts");
+const { authorizeFixture } = await import("./helpers/custom-provider-auth.ts");
+const { piEngineForSpec } = await import("../src/agent/models.ts");
+const { toClaudeArgs } = await import("../src/agent/claude-code/stream.ts");
 
 function setup(t: TestContext) {
 	const previous = readSettings();
@@ -39,6 +43,41 @@ async function save(body: unknown) {
 	return PUT(new Request("http://test/api/settings/claudeCode", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
 		{ params: Promise.resolve({ section: "claudeCode" }) });
 }
+
+test("routing can save an unlisted exact ID for Claude CLI and the configured proxy in Baseline and all roles", async (t) => {
+	setup(t);
+	writeFileSync(process.env.LH_AUTH_FILE!, "{}");
+	writeSettings({ version: 1, claudeCode: { enabled: true },
+		customProvider: authorizeFixture({ baseUrl: "http://proxy.test/v1", authMode: "keyless", models: [{ id: "text-only" }] }) });
+	const put = (body: unknown) => PUT(new Request("http://test/api/settings/agentRouting", {
+		method: "PUT", body: JSON.stringify(body),
+	}), { params: Promise.resolve({ section: "agentRouting" }) });
+	const id = "proxy/deepseek-r1:exact";
+	for (const provider of ["claude-code", "custom"]) {
+		const model = { provider, id };
+		const pins = Object.fromEntries(AGENT_ROUTING_ROLES.map((role) => [role, { model }]));
+		const response = await put({ baseline: model, ...pins });
+		assert.equal(response.status, 200, await response.clone().text());
+		assert.deepEqual(readSettings()?.agentRouting, { baseline: model, ...pins });
+		assert.ok(modelCatalog().models.some((entry) => entry.id === id && entry.provider === provider));
+		const engine = piEngineForSpec(model);
+		assert.equal(engine.model.provider, provider);
+		assert.equal(engine.model.id, id);
+		assert.ok(engine.model.input.includes("image"));
+	}
+	const cli = piEngineForSpec({ provider: "claude-code", id });
+	const args = toClaudeArgs({ model: cli.model.id, effort: "medium", systemPromptFile: "system", mcpConfigFile: "mcp", allowedTools: [] });
+	assert.equal(args[args.indexOf("--model") + 1], id);
+	const proxy = piEngineForSpec({ provider: "custom", id });
+	assert.equal(proxy.model.baseUrl, "http://proxy.test/v1");
+	assert.equal((await put({ teacher: { model: { provider: "openrouter", id } } })).status, 400);
+	assert.equal((await put({ baseline: { provider: "claude-code", id: "--effort" } })).status, 400);
+	assert.equal((await put({ vision: { model: { provider: "custom", id: "text-only" } } })).status, 400);
+	assert.equal((await put({})).status, 200);
+	assert.equal((await save({ enabled: false })).status, 200);
+	assert.equal((await save({ enabled: true })).status, 200);
+	assert.deepEqual(modelCatalog().models.filter((entry) => entry.id === id).map(({ provider }) => provider), ["claude-code", "custom"]);
+});
 
 test("opt-in parses strictly and malformed stored values never enable the CLI", () => {
 	assert.deepEqual(parseClaudeCodeSettingsBody({}), { ok: true, settings: {} });

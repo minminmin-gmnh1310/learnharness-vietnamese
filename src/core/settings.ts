@@ -291,6 +291,10 @@ export function parseModelIds(raw: unknown): string[] {
 	return [...new Set(ids)];
 }
 
+export function isMappedModelId(id: string): boolean {
+	return /^[\w@][\w.@:/+-]{0,255}$/.test(id);
+}
+
 /** Canonical base-URL form (single source): trims, requires absolute http(s),
  *  drops trailing slashes. Returns "" for anything invalid ("not configured"). */
 export function normalizeBaseUrl(raw: string): string {
@@ -621,7 +625,7 @@ export interface UserSettings {
 	general?: GeneralSettings;
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
-	claudeCode?: { enabled?: boolean };
+	claudeCode?: { enabled?: boolean; manualModels?: string[] };
 	agent?: AgentSettings;
 	agentRouting?: AgentRoutingSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
@@ -1071,9 +1075,13 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.claudeCode !== undefined) {
 		const raw = r.claudeCode;
-		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
-			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+		const claudeCode = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+		const manualModels = Array.isArray(claudeCode.manualModels)
+			? [...new Set(claudeCode.manualModels.filter((id): id is string => typeof id === "string" && isMappedModelId(id)))] : [];
+		out.claudeCode = {
+			...(typeof claudeCode.enabled === "boolean" ? { enabled: claudeCode.enabled } : {}),
+			...(manualModels.length ? { manualModels } : {}),
+		};
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

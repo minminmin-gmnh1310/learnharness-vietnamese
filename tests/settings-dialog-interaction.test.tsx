@@ -2,12 +2,15 @@ import React, { act, useState } from "react";
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { HostDialog } from "../components/host-dialog.tsx";
+import { AgentRouteBadge } from "../components/agent-route-badge.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type CloseOutcome, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { SettingsDialogProvider, useSettingsDialog } from "../components/settings/settings-dialog.tsx";
 import { BACKUP_DEFAULTS } from "../src/core/backup-settings.ts";
-import type { AgentRoutingSettings } from "../src/core/settings.ts";
+import { AGENT_ROUTING_ROLES, type AgentRoutingSettings } from "../src/core/settings.ts";
+import { AGENT_ROLE_LABELS } from "../src/core/agent-routing.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 let root: Root | undefined;
@@ -19,7 +22,7 @@ const byTest = (id: string) => {
 	return element;
 };
 
-function fixture({ routing = false } = {}) {
+function fixture({ routing = false, offlineCli = false } = {}) {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const globals = { React, window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -34,16 +37,20 @@ function fixture({ routing = false } = {}) {
 	};
 	let settingsReads = 0;
 	const routingWrites: unknown[] = [];
+	const claude = { provider: "claude-code", id: "sonnet", input: ["text", "image"], reasoning: true, supportedLevels: ["low", "medium", "high"] };
 	globalThis.fetch = async (input, init) => {
 		if (String(input) === "/api/settings") {
 			settingsReads++;
-			return Response.json({ settings: { version: 1 } });
+			return Response.json({ settings: { version: 1, ...(offlineCli ? { claudeCode: { enabled: true } } : {}) } });
 		}
 		if (String(input) === "/api/keys") return Response.json({ keys: [], providers: [] });
 		if (String(input) === "/api/settings/prompts") return Response.json({ prober: [], teacher: [], practice: [] });
 		if (String(input) === "/api/models") return Response.json({
-			models: routing ? [{ provider: "openrouter", id: "meta/muse-ember-1.1:free", input: ["text"] },
-				{ provider: "claude-code", id: "sonnet", input: ["text"] }] : [], slots: {}, providers: [],
+			models: routing ? [{ provider: "openrouter", id: "meta/muse-ember-1.1:free", input: ["text"] }, ...(offlineCli ? [] : [claude])] : [],
+			routingModels: offlineCli ? [claude] : [],
+			slots: {}, providers: routing ? [
+				{ id: "claude-code", keyPresent: !offlineCli }, { id: "custom", keyPresent: true }, { id: "anthropic", keyPresent: true },
+			] : [],
 		});
 		if (String(input).startsWith("/api/openrouter/free-models")) return Response.json({ fetchedAt: Date.now(), coolingDown: [], models: routing ? [
 			{ id: "meta/muse-ember-1.1:free", name: "Muse", created: 1, contextLength: 160_000, supportsTools: true, supportsReasoning: true, supportsVision: false },
@@ -52,7 +59,7 @@ function fixture({ routing = false } = {}) {
 		if (String(input) === "/api/settings/agentRouting" && init?.method === "PUT") {
 			const agentRouting = JSON.parse(String(init.body));
 			routingWrites.push(agentRouting);
-			return Response.json({ settings: { version: 1, agentRouting } });
+			return Response.json({ settings: { version: 1, agentRouting, ...(offlineCli ? { claudeCode: { enabled: true } } : {}) } });
 		}
 		if (String(input) === "/api/search") return Response.json({ available: false });
 		if (String(input) === "/api/backup/status") return Response.json({ settings: BACKUP_DEFAULTS, snapshots: [], directoryAvailable: false, running: false });
@@ -130,6 +137,9 @@ it("Agent Routing settings displays five roles and saves the exact free ID and A
 	assert.deepEqual(f.routingWrites, []);
 	assert.ok(model.querySelector('option[value="meta/muse-ember-1.1:free"]'));
 	await change(model, "meta/muse-ember-1.1:free");
+	assert.equal(effort.disabled, false);
+	for (const level of ["low", "medium", "high", "auto", "off"]) assert.ok(effort.querySelector(`option[value="${level}"]`));
+	assert.match(effort.querySelector('option[value="auto"]')?.textContent ?? "", /Nhanh: Low · Cân bằng: Medium · Sâu: High/);
 	await change(effort, "auto");
 	assert.deepEqual(f.routingWrites, [
 		{ teacher: { model: { provider: "openrouter", id: "meta/muse-ember-1.1:free" } } },
@@ -146,12 +156,52 @@ it("Agent Routing settings displays five roles and saves the exact free ID and A
 	assert.ok(recommended);
 	assert.deepEqual(recommended.baseline, { provider: "claude-code", id: "sonnet" });
 	assert.deepEqual(recommended.verifier?.model, recommended.baseline);
+	assert.equal(recommended.verifier?.reasoningEffort, "high");
 	assert.deepEqual(recommended.teacher?.fallbacks, [{ provider: "openrouter", id: "fixture/flash:free" }]);
 	assert.match(panel.textContent ?? "", /Tools/);
 	const toggle = panel.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
 	Object.defineProperty(toggle, "checked", { configurable: true, value: true });
 	await act(async () => { toggle.dispatchEvent(new window.Event("click", { bubbles: true })); });
 	assert.equal(lastRouting()?.allowPaidBaselineFallback, true);
+});
+
+it("every primary role and the Baseline list configured providers and save manual IDs with their selected provider", async () => {
+	const f = fixture({ routing: true, offlineCli: true });
+	await f.mount(); await f.open("agentRouting");
+	const panel = byTest("section-agentRouting");
+	const pick = async (label: string, providerId: string, id: string) => {
+		const provider = panel.querySelector<HTMLSelectElement>(`select[aria-label="Nhà cung cấp · ${label}"]`)!;
+		for (const id of ["claude-code", "custom", "anthropic"]) assert.ok(provider.querySelector(`option[value="${id}"]`));
+		Object.defineProperty(provider, "value", { configurable: true, value: providerId });
+		await act(async () => { provider.dispatchEvent(new window.Event("change", { bubbles: true })); });
+		if (providerId === "claude-code") assert.ok(panel.querySelector(`select[aria-label="Mô hình · ${label}"] option[value="sonnet"]`));
+		await act(async () => { panel.querySelector<HTMLButtonElement>(`button[aria-label="Nhập ID khác · ${label}"]`)!.click(); });
+		const input = panel.querySelector<HTMLInputElement>(`input[aria-label="ID mô hình tùy chỉnh · ${label}"]`)!;
+		input.value = id;
+		await act(async () => { input.dispatchEvent(new window.Event("input", { bubbles: true })); });
+		const save = input.parentElement!.querySelector<HTMLButtonElement>("button")!;
+		assert.equal(save.disabled, false);
+		await act(async () => { save.click(); });
+	};
+	const id = "proxy/deepseek-r1:exact";
+	await pick("Baseline", "claude-code", id);
+	for (const role of AGENT_ROUTING_ROLES) {
+		const label = AGENT_ROLE_LABELS[role];
+		const card = byTest(`agent-role-${role}`);
+		assert.deepEqual([...card.querySelectorAll("select")].slice(0, 3).map((node) => node.getAttribute("aria-label")),
+			[`Nhà cung cấp · ${label}`, `Mô hình · ${label}`, `Mức suy luận · ${label}`]);
+		await pick(label, "custom", id);
+	}
+	const saved = (f.routingWrites as AgentRoutingSettings[]).at(-1);
+	assert.deepEqual(saved?.baseline, { provider: "claude-code", id });
+	for (const role of AGENT_ROUTING_ROLES) assert.deepEqual(saved?.[role]?.model, { provider: "custom", id });
+});
+
+it("the route badge renders the provider, exact free ID, and actual reasoning effort", () => {
+	const model = { provider: "openrouter", id: "meta/muse-ember-1.1:free" };
+	const html = renderToStaticMarkup(<AgentRouteBadge route={{ role: "teacher", model, reasoningEffort: "medium" }} />);
+	assert.match(html, /title="openrouter:meta\/muse-ember-1\.1:free"/);
+	assert.match(html, /Suy luận Trung bình \(Medium\)/);
 });
 
 it("Settings remains painted, mounted and stateful beneath a child; one Escape restores only Settings", async () => {

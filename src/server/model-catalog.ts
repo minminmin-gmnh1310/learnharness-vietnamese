@@ -42,7 +42,7 @@ import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
-import { AGENT_ROUTING_ROLES, sameAgentModel, type AgentRoutingSettings } from "../core/settings.ts";
+import { AGENT_ROUTING_ROLES, isMappedModelId, sameAgentModel, type AgentModelRef, type AgentRoutingSettings, type UserSettings } from "../core/settings.ts";
 import type {
 	CatalogDefaults,
 	CatalogProvider,
@@ -242,9 +242,13 @@ export function modelCatalog(): ModelCatalogResponse {
 export function modelCatalogHttp(): ModelCatalogHttpResponse {
 	const catalog = modelCatalog();
 	const catalogError = chatGPTStatus().catalogError;
-	const agentRouting = settingsStore.readSettings()?.agentRouting;
+	const settings = settingsStore.readSettings();
+	const agentRouting = settings?.agentRouting;
+	const routingModels = settings?.claudeCode?.enabled && !catalog.providers.some(({ id, keyPresent }) => id === CLAUDE_CODE_PROVIDER && keyPresent)
+		? piModels().getModels(CLAUDE_CODE_PROVIDER).map(toModelDto) : undefined;
 	return {
 		...(agentRouting ? { agentRouting } : {}),
+		...(routingModels?.length ? { routingModels } : {}),
 		...catalog,
 		providers: catalog.providers.map((provider) => provider.id === "chatgpt" && catalogError
 			? { ...provider, catalogError }
@@ -283,10 +287,37 @@ export function validateChatSettings(settings: ChatSettings): SettingsValidation
 	return { ok: true };
 }
 
-export function validateAgentRouting(settings: AgentRoutingSettings, previous?: AgentRoutingSettings): SettingsValidation {
-	if (settings.baseline && !sameAgentModel(settings.baseline, previous?.baseline) &&
-		!connectionModel(settings.baseline.provider, settings.baseline.id)) {
-		return { ok: false, error: "Không tìm thấy mô hình Baseline trong danh mục." };
+export function prepareAgentRoutingSettings(settings: AgentRoutingSettings, record: UserSettings):
+	{ ok: true; settings: UserSettings } | { ok: false; error: string } {
+	const next = { ...record, agentRouting: settings };
+	function validate(ref: AgentModelRef, vision: boolean): string | undefined {
+		const model = ref.provider === CLAUDE_CODE_PROVIDER && record.claudeCode?.enabled
+			? piModels().getModel(ref.provider, ref.id) : connectionModel(ref.provider, ref.id);
+		if (model) {
+			return vision && !model.input.includes("image") ? "Vai trò đọc ảnh cần mô hình hỗ trợ ảnh." : undefined;
+		}
+		if (!isMappedModelId(ref.id)) return "Không tìm thấy mô hình đã chọn trong danh mục.";
+		if (ref.provider === CLAUDE_CODE_PROVIDER && next.claudeCode?.enabled) {
+			const manualModels = [...new Set([...(next.claudeCode.manualModels ?? []), ref.id])];
+			next.claudeCode = { ...next.claudeCode, manualModels };
+		} else if (ref.provider === CUSTOM_PROVIDER.id && next.customProvider && customProviderAvailable()) {
+			const { models = [], manualModels = [] } = next.customProvider;
+			if (models.some(({ id }) => id === ref.id)) return;
+			if (models.length >= 10_000) return "Danh sách mô hình tùy chỉnh đã đạt giới hạn.";
+			// A route-entered ID opts into attempting images, as the proxy
+			// engine already does for explicitly selected custom models.
+			next.customProvider = {
+				...next.customProvider, models: [...models, { id: ref.id, image: true }],
+				manualModels: [...new Set([...manualModels, ref.id])],
+			};
+		} else {
+			return "Không tìm thấy mô hình đã chọn trong danh mục.";
+		}
+	}
+	const previous = record.agentRouting;
+	if (settings.baseline && !sameAgentModel(settings.baseline, previous?.baseline)) {
+		const error = validate(settings.baseline, false);
+		if (error) return { ok: false, error };
 	}
 	for (const role of AGENT_ROUTING_ROLES) {
 		const current = settings[role];
@@ -295,12 +326,11 @@ export function validateAgentRouting(settings: AgentRoutingSettings, previous?: 
 		const previousPins = [saved?.model, ...(saved?.fallbacks ?? [])];
 		for (const ref of pins) {
 			if (!ref || previousPins.some((prior) => sameAgentModel(ref, prior))) continue;
-			const model = connectionModel(ref.provider, ref.id);
-			if (!model) return { ok: false, error: "Không tìm thấy mô hình đã chọn trong danh mục." };
-			if (role === "vision" && !model.input.includes("image")) return { ok: false, error: "Vai trò đọc ảnh cần mô hình hỗ trợ ảnh." };
+			const error = validate(ref, role === "vision");
+			if (error) return { ok: false, error };
 		}
 	}
-	return { ok: true };
+	return { ok: true, settings: next };
 }
 
 /** Validate introduced/replaced model selections, not unchanged saved pins.

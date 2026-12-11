@@ -102,7 +102,8 @@ export function withOpenRouterFailover(
 					if (current?.allowPaidBaselineFallback !== true || !sameAgentModel(ref, current.baseline)) continue;
 				} else if (!isPrimary && !eligible(ref)) continue;
 				const fallback = !isPrimary && reason !== undefined
-					? { ...route, model: ref, failover: { from: primary, status: reason } } : undefined;
+					? { ...route, model: ref, failover: { from: primary, status: reason },
+						...(engine.model.reasoning && engine.level ? { reasoningEffort: engine.level } : {}) } : undefined;
 				const scoped = ref.provider === primary.provider && (isPrimary || !sameAgentModel(ref, baseline))
 					? options : optionsForBaseline(options);
 				let status: number | undefined;

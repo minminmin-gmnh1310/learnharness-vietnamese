@@ -296,7 +296,8 @@ test("routed Settings round trip to real lesson, Practice, and image requests an
 		const messages = chatStore.getChat(chatId)!.messages;
 		const latest = messages.findLast(({ role }) => role === "assistant");
 		assert.deepEqual(latest?.agentRoute, {
-			role, model: { provider: "openrouter", id: responding }, ...(role === "teacher" ? { showBadge: true } : {}),
+			role, model: { provider: "openrouter", id: responding }, reasoningEffort: reasoning === "none" ? "off" : reasoning,
+			...(role === "teacher" ? { showBadge: true } : {}),
 		});
 		assert.deepEqual(projectView(messages).flatMap(({ parts }) => parts).find(({ sourceMessageId, type }) => sourceMessageId === latest?.id && type === "step-start")?.agentRoute, latest?.agentRoute);
 		assert.ok(!JSON.stringify(toLlmMessages(messages)).includes("agentRoute"));

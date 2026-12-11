@@ -14,9 +14,17 @@ export const STUDY_MODE_REASONING: Record<StudyMode, ThinkingLevel> = {
 	fast: "low", balanced: "medium", deep: "high",
 };
 
+export const ROUTING_REASONING_LABELS: Record<RoutingReasoningEffort, string> = {
+	auto: "Tự động (Nhanh: Low · Cân bằng: Medium · Sâu: High)",
+	off: "Tắt (None)", minimal: "Tối thiểu (Minimal)", low: "Thấp (Low)",
+	medium: "Trung bình (Medium)", high: "Cao (High)", xhigh: "Rất cao (XHigh)", max: "Tối đa (Max)",
+};
+
 export interface AgentRouteMetadata {
 	role: AgentRoutingRole;
 	model: AgentModelRef;
+	/** Provider-clamped effort sent for this step. */
+	reasoningEffort?: ThinkingLevel;
 	/** Mark an explicitly routed Teacher model for the transcript badge. */
 	showBadge?: true;
 	failover?: { from: AgentModelRef; status: number };

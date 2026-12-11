@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useModelCatalog } from "@/components/model-catalog";
 import {
-	AGENT_ROLE_LABELS, AGENT_ROUTING_ROLES, AGENT_ROUTE_FALLBACK_LIMIT, ROUTING_REASONING_EFFORTS, isRoutingReasoningEffort, resolveAgentRoute, sameAgentModel,
+	AGENT_ROLE_LABELS, AGENT_ROUTING_ROLES, AGENT_ROUTE_FALLBACK_LIMIT, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER,
+	ROUTING_REASONING_LABELS, isMappedModelId, isRoutingReasoningEffort, resolveAgentRoute, sameAgentModel,
 	type AgentModelRef, type AgentRecommendationStrategy, type AgentRouteSettings, type AgentRoutingRole, type AgentRoutingSettings, type RoutingReasoningEffort, type UserSettings,
 	OPENROUTER_CATALOG_TTL, recommendAgentRoutes, type OpenRouterFreeCatalog, type OpenRouterFreeModel,
 } from "@/src/core";
@@ -16,36 +17,40 @@ const descriptions: Record<AgentRoutingRole, string> = {
 	background: "Quét Sổ lỗi và tóm tắt phiên học.",
 };
 
-const effortLabels: Record<RoutingReasoningEffort, string> = {
-	auto: "Tự động theo chế độ học", off: "Tắt", minimal: "Tối thiểu", low: "Thấp",
-	medium: "Trung bình", high: "Cao", xhigh: "Rất cao", max: "Tối đa",
-};
-
 const fieldClass = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-xs";
 const buttonClass = "rounded-md border border-border px-2 py-1 text-xs disabled:opacity-50";
 const freeCatalogUrl = "/api/openrouter/free-models";
 
-function ModelPairPicker({ label, models, selected, disabled, select }: {
+function ModelPairPicker({ label, models, providerIds, manualProviders, selected, disabled, select }: {
 	label: string;
 	models: AgentModelRef[];
+	providerIds?: readonly string[];
+	manualProviders?: ReadonlySet<string>;
 	selected?: AgentModelRef;
 	disabled: boolean;
 	select: (value?: AgentModelRef) => void;
 }) {
 	const [draft, setDraft] = useState<string>();
+	const [manual, setManual] = useState(false);
+	const [manualId, setManualId] = useState("");
 	const provider = draft ?? selected?.provider ?? "";
 	const modelId = provider === selected?.provider ? selected.id : "";
-	const providers = [...new Set([...models.map((model) => model.provider), ...(selected ? [selected.provider] : [])])];
+	const providers = [...new Set([...(providerIds ?? []), ...models.map((model) => model.provider), ...(selected ? [selected.provider] : [])])];
 	const ids = models.filter((model) => model.provider === provider).map(({ id }) => id);
+	const saveManual = () => {
+		if (!disabled && isMappedModelId(manualId) && !ids.includes(manualId)) select({ provider, id: manualId });
+	};
 	return <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
 		<select className={fieldClass} aria-label={`Nhà cung cấp · ${label}`} value={provider} disabled={disabled}
 			onChange={(event) => {
 				const value = event.currentTarget.value;
 				setDraft(value || undefined);
+				setManual(false);
+				setManualId("");
 				if (!value && selected) select();
 			}}>
 			<option value="">{selected ? "Bỏ chọn nhà cung cấp" : "Chọn nhà cung cấp"}</option>
-			{providers.map((id) => <option key={id} value={id}>{id}</option>)}
+			{providers.map((id) => <option key={id} value={id}>{id === CLAUDE_CODE_PROVIDER ? "Claude Code CLI" : id === CUSTOM_PROVIDER.id ? "Proxy tùy chỉnh" : id}</option>)}
 		</select>
 		<select className={fieldClass} aria-label={`Mô hình · ${label}`} value={modelId} disabled={disabled || !provider}
 			onChange={(event) => {
@@ -56,6 +61,15 @@ function ModelPairPicker({ label, models, selected, disabled, select }: {
 			{modelId && !ids.includes(modelId) && <option value={modelId}>{modelId}</option>}
 			{ids.map((id) => <option key={id} value={id}>{id}</option>)}
 		</select>
+		{manualProviders?.has(provider) && (manual
+			? <div className="flex min-w-0 gap-2 sm:col-span-2">
+				<input className={`${fieldClass} flex-1`} aria-label={`ID mô hình tùy chỉnh · ${label}`} placeholder="ID mô hình tùy chỉnh"
+					value={manualId} disabled={disabled} onInput={(event) => setManualId(event.currentTarget.value)}
+					onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveManual(); } }} />
+				<button type="button" className={buttonClass} disabled={disabled || !isMappedModelId(manualId) || ids.includes(manualId)} onClick={saveManual}>Lưu ID</button>
+			</div>
+			: <button type="button" className={`${buttonClass} justify-self-start sm:col-span-2`} disabled={disabled} onClick={() => setManual(true)}
+				aria-label={`Nhập ID khác · ${label}`}>Nhập ID khác</button>)}
 	</div>;
 }
 
@@ -76,17 +90,36 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 	const [refreshing, setRefreshing] = useState(false);
 	const [freeCatalog, setFreeCatalog] = useState<OpenRouterFreeCatalog>();
 	const [catalogNotice, setCatalogNotice] = useState("");
-	const [providerDrafts, setProviderDrafts] = useState<Partial<Record<AgentRoutingRole, string>>>({});
 	const routing = settings.agentRouting;
 	const strategy = routing?.strategy ?? "free_first";
 	const freeModels = new Map(freeCatalog?.models.map((model) => [model.id, model]));
-	const routeModels = [
-		...(catalog?.models ?? []).filter(({ provider, id }) => provider !== "openrouter" || !freeModels.has(id))
-			.map(({ provider, id, input }) => ({ provider, id, vision: input.includes("image") })),
-		...[...freeModels.values()].map((model) => ({ provider: "openrouter", id: model.id, vision: model.supportsVision })),
-	];
-	const fresh = freeCatalog?.fetchedAt != null && Date.now() - freeCatalog.fetchedAt < OPENROUTER_CATALOG_TTL;
 	const details = (ref?: AgentModelRef) => ref?.provider === "openrouter" ? freeModels.get(ref.id) : undefined;
+	const providerIds = catalog?.providers.filter(({ id, keyPresent }) => keyPresent || id === CUSTOM_PROVIDER.id).map(({ id }) => id) ?? [];
+	const manualProviders = new Set<string>();
+	if (settings.claudeCode?.enabled || providerIds.includes(CLAUDE_CODE_PROVIDER)) manualProviders.add(CLAUDE_CODE_PROVIDER);
+	if (catalog?.providers.some(({ id, keyPresent }) => id === CUSTOM_PROVIDER.id && keyPresent)) manualProviders.add(CUSTOM_PROVIDER.id);
+	providerIds.push(...manualProviders);
+	if (freeModels.size) providerIds.push("openrouter");
+	const routeModels = [...(catalog?.models ?? []), ...(catalog?.routingModels ?? [])].map(({ provider, id, input, supportedLevels, reasoning }) => ({
+		provider, id, vision: input.includes("image"), reasoning,
+		levels: (supportedLevels ?? []) as RoutingReasoningEffort[],
+	}));
+	for (const model of freeModels.values()) {
+		const existing = routeModels.find((entry) => entry.provider === "openrouter" && entry.id === model.id);
+		const levels = new Set<RoutingReasoningEffort>(existing?.levels);
+		if (model.supportsReasoning) {
+			for (const level of ["low", "medium", "high"] as const) levels.add(level);
+			if (model.reasoningMandatory) levels.delete("off");
+			else if (!existing?.reasoning) levels.add("off");
+		}
+		const entry = {
+			provider: "openrouter", id: model.id, vision: model.supportsVision,
+			reasoning: model.supportsReasoning || Boolean(existing?.reasoning), levels: [...levels],
+		};
+		if (existing) Object.assign(existing, entry);
+		else routeModels.push(entry);
+	}
+	const fresh = freeCatalog?.fetchedAt != null && Date.now() - freeCatalog.fetchedAt < OPENROUTER_CATALOG_TTL;
 
 	useEffect(() => {
 		const abort = new AbortController();
@@ -117,8 +150,7 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 		finally { setSaving(false); }
 	}
 	async function change(role: AgentRoutingRole, patch: AgentRouteSettings) {
-		const saved = await saveRouting({ ...routing, [role]: { ...routing?.[role], ...patch } });
-		if (saved && Object.hasOwn(patch, "model")) setProviderDrafts((drafts) => ({ ...drafts, [role]: undefined }));
+		await saveRouting({ ...routing, [role]: { ...routing?.[role], ...patch } });
 	}
 	return <div className="divide-y divide-border">
 		<div className="grid gap-2 px-3 py-2.5">
@@ -137,7 +169,8 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 			<div className="grid gap-1">
 				<span className="text-xs font-medium">Baseline (tùy chọn)</span>
 				<ModelPairPicker key={JSON.stringify(routing?.baseline)} label="Baseline" models={routeModels} selected={routing?.baseline}
-					disabled={saving} select={(baseline) => void saveRouting({ ...routing, baseline })} />
+					providerIds={providerIds} manualProviders={manualProviders} disabled={saving}
+					select={(baseline) => void saveRouting({ ...routing, baseline })} />
 			</div>
 			<div className="flex flex-wrap items-center gap-2">
 				<select aria-label="Chiến lược gợi ý" className={fieldClass} value={strategy} disabled={saving}
@@ -148,7 +181,16 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 				<button type="button" className={buttonClass}
 					disabled={saving || refreshing || !freeCatalog || freeModels.size === 0 || (strategy === "hybrid_baseline" && !routing?.baseline)}
 					onClick={() => {
-						if (freeCatalog) void saveRouting(recommendAgentRoutes(freeCatalog, routing ?? {}, strategy));
+						if (freeCatalog) {
+							const baselineSupportsReasoning = routeModels.some((entry) => entry.reasoning && sameAgentModel(entry, routing?.baseline));
+							const reasoningIds = new Set(routeModels.filter((entry) => entry.provider === "openrouter" && entry.reasoning).map(({ id }) => id));
+							const rankedCatalog = {
+								...freeCatalog, models: freeCatalog.models.map((entry) => ({
+									...entry, supportsReasoning: reasoningIds.has(entry.id),
+								})),
+							};
+							void saveRouting(recommendAgentRoutes(rankedCatalog, routing ?? {}, strategy, baselineSupportsReasoning));
+						}
 					}}>Tự gợi ý theo vai trò</button>
 			</div>
 			<label className="flex items-center gap-2 text-xs">
@@ -163,23 +205,43 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 			const candidates = routeModels.filter((model) => role !== "vision" || model.vision);
 			const backups = row?.fallbacks ?? [];
 			const addable = candidates.filter((ref) => !sameAgentModel(ref, row?.model) && !backups.some((other) => sameAgentModel(ref, other)));
-			const inherited = !row?.model
-				? resolveAgentRoute({ role, studyMode: "balanced", settings })?.model : undefined;
-			const provider = providerDrafts[role] ?? row?.model?.provider ?? "";
-			const modelId = provider === row?.model?.provider ? row.model.id : "";
-			const providers = [...new Set([...candidates.map((model) => model.provider), ...(row?.model ? [row.model.provider] : [])])];
-			const models = candidates.filter((model) => model.provider === provider);
-			return <div key={role} className="grid gap-2 px-3 py-2.5">
+			const inheritedSettings = { ...settings, agentRouting: { ...routing, [role]: { ...row, reasoningEffort: undefined } } };
+			const inheritedRoute = resolveAgentRoute({ role, studyMode: "balanced", settings: inheritedSettings });
+			const effective = routeModels.find((entry) => sameAgentModel(entry, inheritedRoute?.model));
+			const levels = effective?.reasoning ? ["auto" as const, ...effective.levels] : [];
+			const inheritedEffort = inheritedRoute?.thinkingLevel;
+			const auto = inheritedEffort === "medium" &&
+				resolveAgentRoute({ role, studyMode: "fast", settings: inheritedSettings })?.thinkingLevel === "low" &&
+				resolveAgentRoute({ role, studyMode: "deep", settings: inheritedSettings })?.thinkingLevel === "high";
+			const inheritedLabel = !levels.length ? (effective ? "Mô hình không hỗ trợ suy luận" : "Theo mô hình được chọn")
+				: auto ? `Kế thừa · ${ROUTING_REASONING_LABELS.auto}`
+					: inheritedEffort ? `Kế thừa · ${ROUTING_REASONING_LABELS[inheritedEffort]}` : "Theo mức suy luận của mô hình";
+			return <div key={role} data-testid={`agent-role-${role}`} className="grid gap-2 px-3 py-2.5">
 				<div>
 					<div className="text-sm font-medium">{label}</div>
 					<p className="text-xs text-muted-foreground">{descriptions[role]}</p>
-					{inherited && !provider && <p className="break-all text-xs text-muted-foreground">Mặc định · {inherited.provider} / {inherited.id}</p>}
+					{!row?.model && inheritedRoute && <p className="break-all text-xs text-muted-foreground">Kế thừa · {inheritedRoute.model.provider} / {inheritedRoute.model.id}</p>}
 					<Capabilities model={details(row?.model)} />
 					{fresh && row?.model?.provider === "openrouter" && row.model.id.endsWith(":free") && !details(row.model) &&
 						<span className="block text-xs text-amber-700 dark:text-amber-400">
 							Mô hình không còn trên OpenRouter{(backups.some((ref) => ref.id.endsWith(":free") && details(ref)) ||
 								(routing?.allowPaidBaselineFallback && routing.baseline)) ? ", đang ưu tiên dự phòng" : ""}.
 						</span>}
+				</div>
+				<div className="grid items-start gap-2 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+					<ModelPairPicker key={JSON.stringify(row?.model)} label={label} models={candidates} selected={row?.model}
+						providerIds={providerIds} manualProviders={manualProviders} disabled={saving}
+						select={(model) => void change(role, { model })} />
+					<select className={fieldClass} aria-label={`Mức suy luận · ${label}`} disabled={saving || !levels.length}
+						title={row?.reasoningEffort && levels.includes(row.reasoningEffort) ? ROUTING_REASONING_LABELS[row.reasoningEffort] : inheritedLabel}
+						value={row?.reasoningEffort && levels.includes(row.reasoningEffort) ? row.reasoningEffort : ""}
+						onChange={(event) => {
+							const value = event.currentTarget.value;
+							void change(role, { reasoningEffort: isRoutingReasoningEffort(value) ? value : undefined });
+						}}>
+						<option value="">{inheritedLabel}</option>
+						{levels.map((effort) => <option key={effort} value={effort}>{ROUTING_REASONING_LABELS[effort]}</option>)}
+					</select>
 				</div>
 				<div className="grid gap-1.5">
 					<span className="text-xs font-medium">Dự phòng</span>
@@ -193,34 +255,6 @@ export function AgentRoutingSettingsPanel({ settings, save }: {
 					</div>)}
 					{backups.length < AGENT_ROUTE_FALLBACK_LIMIT && <ModelPairPicker key={backups.length} label={`Dự phòng · ${label}`}
 						models={addable} disabled={saving} select={(ref) => { if (ref) void change(role, { fallbacks: [...backups, ref] }); }} />}
-				</div>
-				<div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
-					<select className={fieldClass} aria-label={`Nhà cung cấp · ${label}`} disabled={saving} value={provider}
-						onChange={(event) => {
-							const next = event.currentTarget.value;
-							if (!next && row?.model) void change(role, { model: undefined });
-							else setProviderDrafts((drafts) => ({ ...drafts, [role]: next || undefined }));
-						}}>
-						<option value="">Nhà cung cấp mặc định</option>
-						{providers.map((id) => <option key={id} value={id}>{id}</option>)}
-					</select>
-					<select className={fieldClass} aria-label={`Mô hình · ${label}`} disabled={saving || !provider} value={modelId}
-						onChange={(event) => {
-							const id = event.currentTarget.value;
-							if (models.some((model) => model.id === id)) void change(role, { model: { provider, id } });
-						}}>
-						<option value="" disabled>{provider ? "Chọn mô hình" : "Mô hình mặc định"}</option>
-						{modelId && !models.some((model) => model.id === modelId) && <option value={modelId}>{modelId}</option>}
-						{models.map(({ id }) => <option key={id} value={id}>{id}</option>)}
-					</select>
-					<select className={fieldClass} aria-label={`Mức suy luận · ${label}`} disabled={saving} value={row?.reasoningEffort ?? ""}
-						onChange={(event) => {
-							const value = event.currentTarget.value;
-							void change(role, { reasoningEffort: isRoutingReasoningEffort(value) ? value : undefined });
-						}}>
-						<option value="">Mặc định</option>
-						{ROUTING_REASONING_EFFORTS.map((effort) => <option key={effort} value={effort}>{effortLabels[effort]}</option>)}
-					</select>
 				</div>
 			</div>;
 		})}

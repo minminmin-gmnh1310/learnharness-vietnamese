@@ -1,4 +1,4 @@
-import { AGENT_ROUTE_FALLBACK_LIMIT, AGENT_ROUTING_ROLES, type AgentModelRef, type AgentRecommendationStrategy, type AgentRoutingRole, type AgentRoutingSettings } from "./settings.ts";
+import { AGENT_ROUTE_FALLBACK_LIMIT, AGENT_ROUTING_ROLES, type AgentModelRef, type AgentRecommendationStrategy, type AgentRoutingRole, type AgentRoutingSettings, type RoutingReasoningEffort } from "./settings.ts";
 
 export interface OpenRouterFreeModel {
 	id: string;
@@ -8,6 +8,7 @@ export interface OpenRouterFreeModel {
 	maxCompletionTokens?: number;
 	supportsTools: boolean;
 	supportsReasoning: boolean;
+	reasoningMandatory?: boolean;
 	supportsVision: boolean;
 }
 
@@ -58,10 +59,15 @@ export function rankOpenRouterModels(
 		.map(({ model }) => model);
 }
 
+const recommendedEffort: Record<AgentRoutingRole, RoutingReasoningEffort> = {
+	teacher: "auto", verifier: "high", vision: "high", extractor: "low", background: "low",
+};
+
 export function recommendAgentRoutes(
 	catalog: OpenRouterFreeCatalog,
 	current: AgentRoutingSettings,
 	strategy: AgentRecommendationStrategy,
+	baselineSupportsReasoning = false,
 ): AgentRoutingSettings {
 	const next = { ...current, strategy };
 	const coolingDown = new Set(catalog.coolingDown);
@@ -72,11 +78,15 @@ export function recommendAgentRoutes(
 			? candidates.find(({ supportsReasoning, contextLength }) => supportsReasoning && contextLength >= 128_000)
 			: candidates[0];
 		if (hybrid && (role === "verifier" || (role === "teacher" && !primary))) {
-			if (current.baseline) next[role] = { ...current[role], model: current.baseline, fallbacks: undefined };
+			if (current.baseline) next[role] = {
+				...current[role], model: current.baseline, fallbacks: undefined,
+				...(baselineSupportsReasoning ? { reasoningEffort: recommendedEffort[role] } : {}),
+			};
 		} else if (primary) {
 			next[role] = {
 				...current[role],
 				model: { provider: "openrouter", id: primary.id },
+				...(primary.supportsReasoning ? { reasoningEffort: recommendedEffort[role] } : {}),
 				fallbacks: candidates.filter(({ id }) => id !== primary.id).slice(0, AGENT_ROUTE_FALLBACK_LIMIT)
 					.map(({ id }) => ({ provider: "openrouter", id })),
 			};

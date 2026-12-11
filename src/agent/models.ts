@@ -83,18 +83,23 @@ function withDiscoveredModels(models: readonly CatalogModel[]): CatalogModel[] {
 	const registered = new Map(models.map((model) => [model.id, model]));
 	for (const entry of discovered.values()) {
 		const existing = registered.get(entry.id);
-		if (existing && "contextWindow" in existing) {
-			registered.set(entry.id, { ...existing, input: entry.supportsVision ? ["text", "image"] : ["text"] });
-		} else if (!existing) {
-			registered.set(entry.id, {
-				id: entry.id, name: entry.name, provider: "openrouter", api: "openai-completions",
-				baseUrl: "https://openrouter.ai/api/v1", reasoning: entry.supportsReasoning,
-				compat: { thinkingFormat: "openrouter" },
-				input: entry.supportsVision ? ["text", "image"] : ["text"],
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				contextWindow: entry.contextLength, maxTokens: entry.maxCompletionTokens ?? OPENROUTER_MAX_OUTPUT_TOKENS,
-			});
-		}
+		if (existing && !("reasoning" in existing)) continue;
+		const input: Model<Api>["input"] = entry.supportsVision ? ["text", "image"] : ["text"];
+		const model: Model<Api> = existing ? { ...existing, input } : {
+			id: entry.id, name: entry.name, provider: "openrouter", api: "openai-completions",
+			baseUrl: "https://openrouter.ai/api/v1", reasoning: entry.supportsReasoning,
+			compat: { thinkingFormat: "openrouter" }, input,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: entry.contextLength, maxTokens: entry.maxCompletionTokens ?? OPENROUTER_MAX_OUTPUT_TOKENS,
+		};
+		registered.set(entry.id, entry.supportsReasoning ? {
+			...model, reasoning: true, api: "openai-completions", baseUrl: "https://openrouter.ai/api/v1",
+			compat: { ...(model.api === "openai-completions" ? model.compat : {}), thinkingFormat: "openrouter" },
+			thinkingLevelMap: {
+				...model.thinkingLevelMap, low: "low", medium: "medium", high: "high",
+				...(entry.reasoningMandatory ? { off: null } : {}),
+			},
+		} : model);
 	}
 	return [...registered.values()];
 }
@@ -106,7 +111,7 @@ function withCatalogOverlay(provider: Provider): Provider {
 	};
 	return {
 		...provider,
-		getModels: () => merged(provider.getModels()).filter((model): model is Model<Api> => "contextWindow" in model),
+		getModels: () => merged(provider.getModels()).filter((model): model is Model<Api> => "reasoning" in model),
 		getAllModels: () => merged(provider.getAllModels?.() ?? provider.getModels()),
 	};
 }
@@ -311,8 +316,8 @@ export function piEngineForSpec(
 			}
 			const purpose = typeof background === "function" ? background : () => background;
 			if (spec.provider === "openrouter") {
-				const maxCompletionTokens = catalogGlobal[OPENROUTER_KEY]?.get(model.id)?.maxCompletionTokens;
-				return streamOpenRouter(models.streamSimple.bind(models), model, context, requestOptions, purpose(), openRouterOutput, maxCompletionTokens);
+				const discovered = catalogGlobal[OPENROUTER_KEY]?.get(model.id);
+				return streamOpenRouter(models.streamSimple.bind(models), model, context, requestOptions, purpose(), openRouterOutput, discovered);
 			}
 			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's

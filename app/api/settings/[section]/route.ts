@@ -40,10 +40,10 @@ import {
 	effectiveSettings,
 	fileAccessConfigurationError,
 	promptOverrides,
+	prepareAgentRoutingSettings,
 	readSettingsRecord,
 	refreshWorkerRequestAdmission,
 	themeStore,
-	validateAgentRouting,
 	validateChatSettings,
 	validateModelsSettings,
 	writeSettingsRecord,
@@ -72,9 +72,11 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// Compare against the same record that this whole-section write replaces.
 	const record = readSettingsRecord() ?? { version: 1 };
 	let agentHealed: AgentSettings | undefined;
+	let routingRecord: typeof record | undefined;
 	if (section === "agentRouting") {
-		const verdict = validateAgentRouting(parsed.settings as AgentRoutingSettings, record.agentRouting);
+		const verdict = prepareAgentRoutingSettings(parsed.settings as AgentRoutingSettings, record);
 		if (!verdict.ok) return Response.json({ error: verdict.error }, { status: 400 });
+		routingRecord = verdict.settings;
 	}
 
 	// Section-specific cross-validation (against the catalog / the prompt
@@ -149,7 +151,10 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 
 	// Read-modify-write ONE section of the record; everything else rides
 	// along untouched (other sections, unknown keys — sanitize preserves).
-	const next = { ...record, [section]: sectionOut };
+	const next = routingRecord ?? { ...record, [section]: sectionOut };
+	if (section === "claudeCode" && record.claudeCode?.manualModels) {
+		next.claudeCode = { ...next.claudeCode, manualModels: record.claudeCode.manualModels };
+	}
 	if (section === "dictation" && (record.dictation?.customBaseUrl ?? "") !== ((sectionOut as DictationSettings).customBaseUrl ?? "")) {
 		try {
 			// Rebinding must not retain a usable credential even if a later

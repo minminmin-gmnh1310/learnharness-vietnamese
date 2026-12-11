@@ -17,6 +17,7 @@ const modelSchema = z.object({
 	id: modelId, name: z.string().min(1).max(256), created: z.number().int().min(0).max(4_102_444_800),
 	contextLength: capacity, maxCompletionTokens: capacity.optional(),
 	supportsTools: z.boolean(), supportsReasoning: z.boolean(), supportsVision: z.boolean(),
+	reasoningMandatory: z.boolean().optional(),
 });
 const savedSchema = z.object({ fetchedAt: z.number().int().positive(), models: z.array(modelSchema).max(3000) });
 type Snapshot = z.infer<typeof savedSchema>;
@@ -26,6 +27,7 @@ const feedRow = z.object({
 	context_length: capacity,
 	pricing: z.object({ prompt: z.union([z.literal("0"), z.literal(0)]), completion: z.union([z.literal("0"), z.literal(0)]) }),
 	supported_parameters: z.array(z.string()).optional(),
+	reasoning: z.object({ mandatory: z.boolean().optional() }).nullish(),
 	architecture: z.object({ input_modalities: z.array(z.string()).optional() }).optional(),
 	top_provider: z.object({ max_completion_tokens: z.unknown().optional() }).nullish(),
 });
@@ -42,7 +44,8 @@ export function parseOpenRouterFreeModels(body: unknown): OpenRouterFreeModel[] 
 			id: row.id, name: row.name, created: row.created, contextLength: row.context_length,
 			...(maxCompletionTokens.success ? { maxCompletionTokens: maxCompletionTokens.data } : {}),
 			supportsTools: row.supported_parameters?.includes("tools") ?? false,
-			supportsReasoning: row.supported_parameters?.some((name) => name === "reasoning" || name === "include_reasoning") ?? false,
+			supportsReasoning: row.reasoning != null || (row.supported_parameters?.some((name) => name === "reasoning" || name === "include_reasoning") ?? false),
+			...(row.reasoning?.mandatory === true ? { reasoningMandatory: true } : {}),
 			supportsVision: row.architecture?.input_modalities?.includes("image") ?? false,
 		});
 	}

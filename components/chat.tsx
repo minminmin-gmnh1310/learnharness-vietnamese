@@ -6,6 +6,7 @@ import { createContext, Fragment, memo, useCallback, useEffect, useLayoutEffect,
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
+import { AgentRouteBadge } from "./agent-route-badge";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
 import { submissionImages, type BuiltinSubmissionCapture, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 import { SubmittedImages } from "./submitted-images";
@@ -54,7 +55,6 @@ import { JobsContext } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
-	AGENT_ROLE_LABELS,
 	isProviderKeyRefusal,
 	firstSourceTextParts,
 	cliContextWindowOf,
@@ -450,19 +450,13 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							case "step-start": {
 								const route = part.agentRoute;
 								const before = m.parts.slice(0, pi).findLast((entry) => entry.type === "step-start")?.agentRoute;
-								const showRoute = route && (route.failover || route.showBadge || route.role !== "teacher" || before && before.role !== "teacher") &&
+								const showRoute = route && (route.failover || route.showBadge || route.reasoningEffort || route.role !== "teacher" || before && before.role !== "teacher") &&
 									(before?.role !== route.role || before.model.provider !== route.model.provider || before.model.id !== route.model.id ||
-										before.failover?.status !== route.failover?.status);
+										before.failover?.status !== route.failover?.status || before.reasoningEffort !== route.reasoningEffort);
 								return <Fragment key={`step-${pi}`}>
 									{renderSideEntry(pi)}
 									{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
-									{showRoute && <span data-testid="agent-route" title={`${route.model.provider}:${route.model.id}`}
-										className="inline-block max-w-full truncate rounded-sm border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
-										{AGENT_ROLE_LABELS[route.role]} · {route.model.provider} / {route.model.id}
-									</span>}
-									{showRoute && route.failover && <p className="text-[11px] text-muted-foreground" data-testid="agent-failover">
-										Mô hình chính không khả dụng ({route.failover.status}), đã chuyển sang {route.model.provider} / {route.model.id}.
-									</p>}
+									{showRoute && <AgentRouteBadge route={route} />}
 								</Fragment>;
 							}
 							case "data-plan-block":
