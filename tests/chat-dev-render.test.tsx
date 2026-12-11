@@ -11,6 +11,10 @@ import { ServerEventsProvider } from "../components/server-events.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { SidebarProvider } from "../components/sidebar.tsx";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { projectView } from "../src/core/view.ts";
+import type { LhMessage } from "../src/core/native-messages.ts";
+import { commentary, internalPlanning } from "./fixtures/genzshop-commentary.ts";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
 
 // `next dev` server-renders every chat page with React's development build,
@@ -18,30 +22,51 @@ import { DEFAULT_THEME } from "../src/core/themes.ts";
 // afterwards throws "object is not extensible" and the page returns 500.
 // Production builds skip the seal, so only dev broke. This renders the chat
 // the same way, inside the providers app/layout.tsx and AppShell give it.
+function renderChat(messages: LhMessage[]) {
+	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
+	return renderToString(
+		<AppRouterContext.Provider value={router}>
+			<PathnameContext.Provider value="/chat/chat_dev_render">
+				<ServerEventsProvider>
+					<PluginsProvider>
+						<AppearanceProvider initialAppearance={undefined} initialTheme={DEFAULT_THEME}>
+							<SidebarProvider>
+								<ActivityProvider>
+									<InteractionLayersProvider>
+										<SettingsDialogProvider>
+											<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={messages} initialConfigured={false} />
+										</SettingsDialogProvider>
+									</InteractionLayersProvider>
+								</ActivityProvider>
+							</SidebarProvider>
+						</AppearanceProvider>
+					</PluginsProvider>
+				</ServerEventsProvider>
+			</PathnameContext.Provider>
+		</AppRouterContext.Provider>,
+	);
+}
+
 describe("chat server render (React development build)", () => {
 	it("renders an empty teaching chat without throwing", () => {
-		const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
-		const html = renderToString(
-			<AppRouterContext.Provider value={router}>
-			<PathnameContext.Provider value="/chat/chat_dev_render">
-			<ServerEventsProvider>
-				<PluginsProvider>
-					<AppearanceProvider initialAppearance={undefined} initialTheme={DEFAULT_THEME}>
-						<SidebarProvider>
-							<ActivityProvider>
-								<InteractionLayersProvider>
-									<SettingsDialogProvider>
-										<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={[]} initialConfigured={false} />
-									</SettingsDialogProvider>
-								</InteractionLayersProvider>
-							</ActivityProvider>
-						</SidebarProvider>
-					</AppearanceProvider>
-				</PluginsProvider>
-			</ServerEventsProvider>
-			</PathnameContext.Provider>
-			</AppRouterContext.Provider>,
-		);
-		assert.match(html, /Dev render/);
+		assert.match(renderChat([]), /Dev render/);
+	});
+
+	it("renders stored GenZ commentary as teaching and notebook cards beside collapsed reasoning", () => {
+		const message: LhMessage = {
+			...fauxAssistantMessage([internalPlanning, commentary, fauxToolCall("example", {}, { id: "fixture-tool" })], { stopReason: "toolUse" }),
+			id: "genz-stored", provider: "genzshop", api: "anthropic-messages", model: "deepseek-v4.1-flash-1017",
+		};
+		const stored = JSON.stringify(message);
+		const html = renderChat([message]).replace(/<!--.*?-->/g, "");
+		assert.match(html, /Đúng rồi/);
+		assert.match(html, /Ghi vào vở:.*Giải phương trình/);
+		assert.match(html, /Vở ghi \(1\)/);
+		assert.match(html, /aria-expanded="false"[^>]*><p>AGENT’S THINKING<\/p>/);
+		assert.equal((html.match(/AGENT’S THINKING/g) ?? []).length, 1);
+		assert.match(html, /data-tex="2x\+4=10 \\Rightarrow x=3"/);
+		assert.doesNotMatch(html, /Planning prediction and explanation in Vietnamese|:::notebook/);
+		assert.deepEqual(projectView([message]).flatMap(({ parts }) => parts).filter(({ type }) => type === "reasoning").map(({ text }) => text), [internalPlanning.thinking]);
+		assert.equal(JSON.stringify(message), stored);
 	});
 });

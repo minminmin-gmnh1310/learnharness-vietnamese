@@ -3,11 +3,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { normalizeContext } from "@earendil-works/pi-ai";
+import { normalizeContext, type AssistantMessage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { GENZSHOP_PROVIDER } from "../src/core/auth-keys.ts";
 import { applyStudyModel, STUDY_MODES } from "../src/core/settings.ts";
 import { resolveAgentRoute } from "../src/core/agent-routing.ts";
+import { genzshopVisibleContent } from "../src/core/genzshop-output.ts";
+import { collectSessionNotebookNotes, extractNotebookNotes } from "../src/core/notebook-notes.ts";
+import { projectView } from "../src/core/view.ts";
+import { commentary, internalPlanning, teachingProse } from "./fixtures/genzshop-commentary.ts";
 
 const root = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "lh-genzshop-"));
 process.env.LH_DATA_DIR = path.join(root.path, "data");
@@ -53,16 +57,31 @@ test("the standard Providers key API unlocks both native IDs and persists extra 
 	assert.ok(!JSON.stringify(readSettings()).includes(key));
 });
 
-function events(model: string) {
+const callee = { type: "toolCall", id: "toolu_fixture", name: "record_answer", arguments: { result: "ok" } } as const;
+const publicText = { type: "text", text: commentary.thinking } as const;
+
+function events(model: string, blocks: AssistantMessage["content"], stopReason = "tool_use") {
+	const chunks: Array<{ type: string; [field: string]: unknown }> = [];
+	for (const [index, block] of blocks.entries()) {
+		const start = block.type === "toolCall" ? { type: "tool_use", id: block.id, name: block.name, input: {} }
+			: block.type === "thinking" ? { type: "thinking", thinking: "", signature: "" } : { type: "text", text: "" };
+		chunks.push({ type: "content_block_start", index, content_block: start });
+		if (block.type === "thinking") {
+			for (const thinking of [block.thinking.slice(0, 16), block.thinking.slice(16)]) {
+				chunks.push({ type: "content_block_delta", index, delta: { type: "thinking_delta", thinking } });
+			}
+			if (block.thinkingSignature) chunks.push({ type: "content_block_delta", index, delta: { type: "signature_delta", signature: block.thinkingSignature } });
+		} else if (block.type === "text") {
+			chunks.push({ type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } });
+		} else {
+			for (const partial_json of ['{"result":', '"ok"}']) chunks.push({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json } });
+		}
+		chunks.push({ type: "content_block_stop", index });
+	}
 	const payloads = [
 		{ type: "message_start", message: { id: "msg_fixture", role: "assistant", type: "message", model, content: [], usage: { input_tokens: 12, output_tokens: 0 } } },
-		{ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
-		{ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "checking" } },
-		{ type: "content_block_stop", index: 0 },
-		{ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_fixture", name: "record_answer", input: {} } },
-		{ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"result":"ok"}' } },
-		{ type: "content_block_stop", index: 1 },
-		{ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 10 } },
+		...chunks,
+		{ type: "message_delta", delta: { stop_reason: stopReason }, usage: { output_tokens: 10 } },
 		{ type: "message_stop" },
 	];
 	return new Response(payloads.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), {
@@ -98,13 +117,73 @@ test("GenZ Shop streams Anthropic tool calls and thinking over HTTPS with exact 
 					assert.deepEqual(body.output_config, { effort: ["low", "medium", "high"][index] });
 					assert.deepEqual(body.thinking, { type: "adaptive" });
 					assert.equal(body.tools[0].name, "record_answer");
-					return events(id);
+					return events(id, [internalPlanning, publicText, callee]);
 				},
 			}).result();
 			assert.equal(calls, 1, result.errorMessage);
 			assert.equal(result.stopReason, "toolUse", result.errorMessage);
-			assert.ok(result.content.some((part) => part.type === "thinking" && part.thinking === "checking"));
-			assert.ok(result.content.some((part) => part.type === "toolCall" && part.arguments.result === "ok"));
+			assert.deepEqual(result.content, [internalPlanning, publicText, callee]);
 		}
 	}
+});
+
+test("proper thinking and text deltas keep distinct block indices through streamed tool arguments", async () => {
+	const engine = piEngineForSpec({ provider, id: models[0] });
+	const context = normalizeContext({ messages: [{ role: "user", content: "Offline test", timestamp: 1 }] });
+	const source = engine.streamFn(engine.model, context, { fetch: async () => events(engine.model.id, [internalPlanning, publicText, callee]) });
+	const indices = [];
+	for await (const event of source) {
+		if (event.type === "thinking_delta" || event.type === "text_delta" || event.type === "toolcall_end") {
+			indices.push([event.type, event.contentIndex, event.partial.content[event.contentIndex]?.type]);
+		}
+	}
+	assert.deepEqual(indices, [
+		["thinking_delta", 0, "thinking"], ["thinking_delta", 0, "thinking"], ["text_delta", 1, "text"], ["toolcall_end", 2, "toolCall"],
+	]);
+	assert.deepEqual((await source.result()).content, [internalPlanning, publicText, callee]);
+});
+
+test("GenZ Shop recovers commentary before tool use, even on both sides of genuine planning", async () => {
+	const engine = piEngineForSpec({ provider, id: models[0] });
+	const context = normalizeContext({ messages: [{ role: "user", content: "Offline test", timestamp: 1 }] });
+	const another = { ...commentary, thinking: "Ta chuyển sang kiểm tra kết quả." };
+	const result = await engine.streamFn(engine.model, context, { fetch: async () => events(engine.model.id, [commentary, internalPlanning, another, callee]) }).result();
+	assert.equal(result.stopReason, "toolUse", result.errorMessage);
+	assert.deepEqual(result.content, [publicText, internalPlanning, { type: "text", text: another.thinking }, callee]);
+	const record = [{ ...result, id: "tool-and-commentary" }];
+	const parts = projectView(record).flatMap((message) => message.parts);
+	assert.deepEqual(parts.filter((part) => part.type === "reasoning").map((part) => part.text), [internalPlanning.thinking]);
+	assert.deepEqual(parts.filter((part) => part.type === "text").map((part) => part.text), [publicText.text, another.thinking]);
+	assert.deepEqual(result.content[3], callee);
+	assert.equal(parts.find((part) => part.toolCallId === callee.id)?.type, "tool-record_answer");
+	assert.deepEqual(collectSessionNotebookNotes(record), extractNotebookNotes(publicText.text).notes);
+});
+
+test("a sole commentary block becomes a normal final reply with a notebook note", async () => {
+	const engine = piEngineForSpec({ provider, id: models[0] });
+	const context = normalizeContext({ messages: [{ role: "user", content: "Offline test", timestamp: 1 }] });
+	const result = await engine.streamFn(engine.model, context, { fetch: async () => events(engine.model.id, [commentary], "end_turn") }).result();
+	assert.equal(result.stopReason, "stop", result.errorMessage);
+	assert.deepEqual(result.content, [publicText]);
+	const notes = collectSessionNotebookNotes([{ ...result, id: "sole-commentary" }]);
+	assert.deepEqual(notes.map(({ title }) => title), ["Giải phương trình"]);
+	assert.match(extractNotebookNotes(publicText.text).bodyMarkdown, /Đúng rồi/);
+	assert.ok(extractNotebookNotes(publicText.text).bodyMarkdown.includes(teachingProse));
+});
+
+test("normalization preserves genuine and redacted thinking, completed text, interrupted turns and other providers", () => {
+	const raw = { provider, api: "anthropic-messages", stopReason: "toolUse" } as const;
+	const actualReasoning = { ...internalPlanning, thinking: commentary.thinking };
+	const redacted = { ...commentary, redacted: true } as const;
+	for (const message of [
+		{ ...raw, content: [actualReasoning] },
+		{ ...raw, content: [redacted] },
+		{ ...raw, content: [{ type: "thinking", thinking: commentary.thinking } as const] },
+		{ ...raw, content: [commentary, publicText] },
+		{ ...raw, content: [commentary], stopReason: "aborted" as const },
+		{ ...raw, content: [commentary], stopReason: "error" as const },
+		{ ...raw, content: [commentary], provider: "anthropic" },
+		{ ...raw, content: [commentary], provider: "openrouter" },
+		{ ...raw, content: [commentary], provider: "chatgpt" },
+	]) assert.equal(genzshopVisibleContent(message), message.content);
 });

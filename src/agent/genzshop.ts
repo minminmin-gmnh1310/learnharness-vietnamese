@@ -2,6 +2,7 @@ import { createProvider, type Model, type SimpleStreamOptions, type StreamFuncti
 import { lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { GENZSHOP_PROVIDER } from "../core/auth-keys.ts";
+import { genzshopVisibleContent } from "../core/genzshop-output.ts";
 import { DEFAULT_STUDY_MODE, type StudyMode } from "../core/settings.ts";
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 
@@ -51,7 +52,7 @@ export function streamGenzshop(
 	const apiKey = process.env[envVar];
 	if (!apiKey) return lazyStream(model, async () => { throw new Error("Hãy thêm GENZSHOP_API_KEY trong Nhà cung cấp."); });
 	const fetch = options.fetch ?? globalThis.fetch;
-	return api.streamSimple(model, context, {
+	const source = api.streamSimple(model, context, {
 		...options, apiKey,
 		maxTokens, reasoning: undefined,
 		fetch: (input, init) => {
@@ -79,4 +80,17 @@ export function streamGenzshop(
 			return prepared;
 		},
 	});
+	async function* events() {
+		for await (const event of source) {
+			if (event.type === "done") {
+				// The signature arrives at block close. At message completion we
+				// also know whether the gateway delivered ordinary visible text.
+				const content = genzshopVisibleContent(event.message);
+				yield content === event.message.content ? event : { ...event, message: { ...event.message, content } };
+			} else {
+				yield event;
+			}
+		}
+	}
+	return lazyStream(model, async () => events(), undefined, options.signal);
 }

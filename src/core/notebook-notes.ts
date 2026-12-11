@@ -1,4 +1,5 @@
 import { readContentSpans } from "./content-reader.ts";
+import { genzshopVisibleContent } from "./genzshop-output.ts";
 import { failedOutputCallIds, userFacingTextOf, type LhMessage } from "./native-messages.ts";
 
 export interface NotebookNote {
@@ -55,7 +56,7 @@ export function collectSessionNotebookNotes(
 	const failedOutputs = failedOutputCallIds(messages);
 	for (const message of messages) {
 		if (message.role !== "assistant") continue;
-		for (const text of userFacingTextOf(message.content, failedOutputs)) {
+		for (const text of userFacingTextOf(genzshopVisibleContent(message), failedOutputs)) {
 			for (const note of read(text).notes) notes.push(note);
 		}
 	}
