@@ -498,14 +498,17 @@ export function arrowGeometry(
 /** Nearest node within maxDist of a screen point (linear scan — µs at
  *  our scale; a spatial grid only earns its keep past ~10k nodes). */
 export function pickNearest<T extends { id: string; x: number; y: number }>(
-	nodes: T[],
+	nodes: readonly T[],
 	px: number,
 	py: number,
 	maxDist: number,
+	visible?: ReadonlySet<string> | null,
+	skipImplications = false,
 ): T | null {
 	let best: T | null = null;
 	let bestD = maxDist * maxDist; // compare squared distances
 	for (const n of nodes) {
+		if ((visible && !visible.has(n.id)) || (skipImplications && isImpNodeId(n.id))) continue;
 		const d = (n.x - px) ** 2 + (n.y - py) ** 2;
 		if (d < bestD) {
 			bestD = d;
@@ -675,6 +678,8 @@ export class GraphCanvasRenderer {
 	private regionBuiltVersion = -1;
 	private frameCount = 0; // draw counter for the live-sim splat throttle
 	private labelLines = new Map<string, string[]>();
+	private labelHalfWidth = 0;
+	private labelBottom = 0;
 	private worldLabelFont = "";
 	private world: WorldSizes = { nodeR: 0, glowOuter: 0, labelSize: 0, labelGap: 0 };
 
@@ -957,13 +962,15 @@ export class GraphCanvasRenderer {
 	};
 
 	private onPointerMove = (e: PointerEvent) => {
-		const pos = this.eventPos(e);
+		const rect = this.canvas.getBoundingClientRect();
+		const x = e.clientX - rect.left;
+		const y = e.clientY - rect.top;
 		if (this.dragId) {
 			const n = this.simById.get(this.dragId);
 			if (n) {
 				const moved =
 					this.dragOrigin !== null &&
-					Math.hypot(pos.x - this.dragOrigin.x, pos.y - this.dragOrigin.y) > CLICK_SLOP;
+					Math.hypot(x - this.dragOrigin.x, y - this.dragOrigin.y) > CLICK_SLOP;
 				if (moved) {
 					// First real movement: reheat and glue the node to the cursor.
 					if (this.commitTimer) {
@@ -975,12 +982,12 @@ export class GraphCanvasRenderer {
 					this.markDirty();
 				}
 				const { x: tx, y: ty, k } = this.transform;
-				n.fx = (pos.x - tx) / k;
-				n.fy = (pos.y - ty) / k;
+				n.fx = (x - tx) / k;
+				n.fy = (y - ty) / k;
 			}
 			return;
 		}
-		const node = this.pickAt(pos.x, pos.y);
+		const node = this.pickAt(x, y);
 		if ((node?.id ?? null) !== this.hoverId) this.setHover(node?.id ?? null);
 		this.canvas.style.cursor = node ? "pointer" : "";
 	};
@@ -1083,23 +1090,9 @@ export class GraphCanvasRenderer {
 
 	private pickAt(px: number, py: number): CanvasNode | null {
 		if (!this.data || !this.settings) return null;
-		// Screen positions, filtered to visible nodes.
 		const { x: tx, y: ty, k } = this.transform;
-		// Discs scale with the camera now: their screen radius is
-		// nodeSize × k/kFit; the halo pad stays a constant screen pad.
-		// nodeSize is world units now (2026-09-15): the on-screen hit radius
-		// is the disc's world radius × the camera zoom, plus the constant
-		// screen pad — the whole halo stays hit-testable.
-		const maxDist = this.settings.nodeSize * k + PICKING_PAD;
-		const projected: { id: string; x: number; y: number }[] = [];
-		for (const n of this.data.nodes) {
-			if (this.visible && !this.visible.has(n.id)) continue;
-			if (isImpNodeId(n.id)) continue; // pure geometry — never picked
-			projected.push({ id: n.id, x: n.x * k + tx, y: n.y * k + ty });
-		}
-		const hit = pickNearest(projected, px, py, maxDist);
-		if (!hit) return null;
-		return this.nodeById.get(hit.id) ?? null;
+		return pickNearest(this.data.nodes, (px - tx) / k, (py - ty) / k,
+			this.settings.nodeSize + PICKING_PAD / k, this.visible, true);
 	}
 
 	private setHover(nodeId: string | null): void {
@@ -1323,9 +1316,15 @@ export class GraphCanvasRenderer {
 		const prevFont = ctx.font;
 		ctx.font = this.worldLabelFont;
 		const maxW = LABEL_MAX_WIDTH * (settings.labelSize / LABEL_SIZE);
+		let maxLines = 0;
 		for (const n of data.nodes) {
-			if (isVisible(n.id) && !isImpNodeId(n.id)) this.labelLines.set(n.id, wrapLabel(ctx, n.label, maxW));
+			if (!isVisible(n.id) || isImpNodeId(n.id)) continue;
+			const lines = wrapLabel(ctx, n.label, maxW);
+			this.labelLines.set(n.id, lines);
+			maxLines = Math.max(maxLines, lines.length);
 		}
+		this.labelHalfWidth = maxW / 2 + this.world.labelSize;
+		this.labelBottom = this.world.nodeR + this.world.labelGap + maxLines * this.world.labelSize * LABEL_LINE_HEIGHT;
 		ctx.font = prevFont;
 	}
 
@@ -1664,6 +1663,11 @@ export class GraphCanvasRenderer {
 		const nodeAlpha = labelAlpha(ratio, settings.labelZoom);
 		const regionAlpha = 1 - nodeAlpha;
 		const { nodeR, glowOuter } = this.world;
+		const labelPadding = 120 / k;
+		const viewMinX = -tx / k - labelPadding - this.labelHalfWidth;
+		const viewMaxX = (w - tx) / k + labelPadding + this.labelHalfWidth;
+		const viewMinY = -ty / k - labelPadding - this.labelBottom;
+		const viewMaxY = (h - ty) / k + labelPadding;
 
 		// 1. Cluster regions: one tiny world-space bitmap blit. The upscale
 		//    blur is the region softness; adjacent cluster tints blend
@@ -1702,7 +1706,7 @@ export class GraphCanvasRenderer {
 			ctx.font = this.worldLabelFont;
 			for (const [id, lines] of this.labelLines) {
 				const n = this.nodeById.get(id);
-				if (!n) continue;
+				if (!n || n.x < viewMinX || n.x > viewMaxX || n.y < viewMinY || n.y > viewMaxY) continue;
 				drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label);
 			}
 			ctx.restore();
@@ -1728,7 +1732,9 @@ export class GraphCanvasRenderer {
 				ctx.save();
 				ctx.globalAlpha = this.hoverFade;
 				ctx.font = this.worldLabelFont;
-				drawNameLines(ctx, n.x, n.y, this.labelLines.get(n.id) ?? [], this.world, data.colors.hoverText);
+				if (n.x >= viewMinX && n.x <= viewMaxX && n.y >= viewMinY && n.y <= viewMaxY) {
+					drawNameLines(ctx, n.x, n.y, this.labelLines.get(n.id) ?? [], this.world, data.colors.hoverText);
+				}
 				ctx.restore();
 			}
 		}

@@ -1,12 +1,11 @@
 import type { Subject } from "../core/contracts/subject.ts";
 import { getGraph } from "../core/graph.ts";
-import { collectSessionNotebookNotes } from "../core/notebook-notes.ts";
 import { scopeSubjectGraph } from "../core/subject-graph.ts";
 import type { ChatStore, GraphStore, MistakeStore } from "../core/ports.ts";
 import { subjectSourceIndex } from "./subject-graph-sources.ts";
 
 interface SubjectMemoryStores {
-	chatStore: Pick<ChatStore, "listChats" | "getChat">;
+	chatStore: Pick<ChatStore, "listChats" | "getChatNotebookNotes">;
 	graphStore: Pick<GraphStore, "readSources" | "readNodes" | "readChains">;
 	mistakeStore: Pick<MistakeStore, "list">;
 }
@@ -48,8 +47,7 @@ export function buildSubjectMemory(deps: SubjectMemoryStores, chatId: string, su
 			JSON.stringify([excerpt(name, 52), excerpt(statement, 104),
 				provenance.some(({ chatId: from }) => activeIds.has(from) && from !== chatId) ? "phiên học" : "tài liệu hoặc chuỗi liên quan"]));
 		const sessions = others.slice(0, 4).map(({ id, title }) => {
-			const record = deps.chatStore.getChat(id);
-			const [note] = record ? collectSessionNotebookNotes(record.messages).slice(-1) : [];
+			const note = deps.chatStore.getChatNotebookNotes(id).at(-1)?.note;
 			return JSON.stringify([excerpt(title, 54), ...(note ? [excerpt(note.title, 41), excerpt(note.markdown, 60)] : [])]);
 		});
 		const mistakes = deps.mistakeStore.list()

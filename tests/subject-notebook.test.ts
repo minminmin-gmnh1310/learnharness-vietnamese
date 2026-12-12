@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { syncBuiltinESMExports } from "node:module";
 import { after, it } from "node:test";
 import { createFauxCore, createProvider, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { GENZSHOP_PROVIDER } from "../src/core/auth-keys.ts";
@@ -19,6 +20,9 @@ const { POST } = await import("../app/api/subjects/[id]/notebook/compile/route.t
 const { subjectRawNotebookMarkdown } = await import("../src/core/subject-notebook.ts");
 const { hasRunningSubjectNotebookCompile } = await import("../src/server/subject-notebook.ts");
 const { backups } = await import("../src/server/backup-runtime.ts");
+const { invalidateFileCaches } = await import("../src/store/file-cache.ts");
+const { buildSubjectMemory } = await import("../src/server/subject-memory.ts");
+const { readSubjectNotebook } = await import("../src/server/subject-notebook.ts");
 
 it("aggregates active sessions, recovers GenZ notes and recompiles atomically on changed fingerprints", async () => {
 	const now = new Date().toISOString();
@@ -108,6 +112,54 @@ it("aggregates active sessions, recovers GenZ notes and recompiles atomically on
 	assert.equal(hasRunningSubjectNotebookCompile(), false);
 	assert.equal(calls, 2);
 	assert.deepEqual((await get()).savedCompiled, compiled);
+});
+
+it("shares compact notebook metadata with Subject memory and invalidates it on file changes and restore", (t) => {
+	const id = "sub_note_cache";
+	const now = new Date().toISOString();
+	const subject = { id, name: "Giải tích", defaultStudyMode: "fast" as const, instructions: "", sources: [], createdAt: now, updatedAt: now };
+	stores.subjectStore.save(subject);
+	const session = stores.chatStore.createChat("Bài kiểm tra cache", undefined, undefined, id);
+	const note = { ...fauxAssistantMessage(":::notebook Alpha\n- Ví dụ.\n:::"), id: "note" };
+	stores.chatStore.saveMessages(session.id, [note]);
+	const file = path.join(dir.path, "chats", session.id + ".json");
+	const stamp = new Date("2026-01-01T00:00:00Z");
+	const later = new Date("2026-01-01T00:00:02Z");
+	fs.utimesSync(file, stamp, stamp);
+	const read = fs.readFileSync;
+	const original = read(file, "utf8");
+	let reads = 0;
+	const mocked = t.mock.method(fs, "readFileSync", (...args: unknown[]) => {
+		if (args[0] === file) reads++;
+		return Reflect.apply(read, fs, args);
+	});
+	syncBuiltinESMExports();
+	try {
+		invalidateFileCaches();
+		const snapshot = readSubjectNotebook(id)!;
+		assert.deepEqual(snapshot.rawEntries.map(entry => entry.title), ["Alpha"]);
+		assert.match(buildSubjectMemory(stores, "elsewhere", subject), /Bài kiểm tra cache.*Alpha/);
+		assert.equal(reads, 1);
+		stores.chatStore.getChatNotebookNotes(session.id)[0]!.note.title = "Local mutation";
+		assert.equal(stores.chatStore.getChatNotebookNotes(session.id)[0]?.note.title, "Alpha");
+		fs.writeFileSync(file, original.replace("Alpha", "Bravo"));
+		fs.utimesSync(file, later, later);
+		assert.equal(stores.chatStore.getChatNotebookNotes(session.id)[0]?.note.title, "Bravo");
+		assert.equal(reads, 2);
+		fs.writeFileSync(file, original.replace("Alpha", "Charlie"));
+		fs.utimesSync(file, later, later);
+		assert.equal(readSubjectNotebook(id)?.rawEntries[0]?.title, "Charlie");
+		assert.equal(reads, 3);
+		fs.writeFileSync(file, original.replace("Alpha", "Foxtrot"));
+		fs.utimesSync(file, later, later);
+		assert.equal(stores.chatStore.getChatNotebookNotes(session.id)[0]?.note.title, "Charlie");
+		invalidateFileCaches();
+		assert.match(buildSubjectMemory(stores, "elsewhere", subject), /Foxtrot/);
+		assert.equal(reads, 4);
+	} finally {
+		mocked.mock.restore();
+		syncBuiltinESMExports();
+	}
 });
 
 it("compiles through ChatGPT, GenZ Shop and OpenRouter with exact manual provider bindings", async (t) => {

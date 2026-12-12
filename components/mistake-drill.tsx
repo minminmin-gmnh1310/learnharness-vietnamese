@@ -31,7 +31,20 @@ async function request<T>(method: "POST" | "PUT", body: object, signal: AbortSig
 const loadError = "Chưa tạo được câu ôn. Hãy thử lại.";
 const gradeError = "Chưa lưu được kết quả. Hãy gửi lại cùng đáp án.";
 
-export function MistakeDrill({ queue, onDone }: { queue: MistakeDrillQueue; onDone: (reviewed: number, fixed: number) => void }) {
+async function loadQuestion(mistakeId: string, revisit: boolean, signal: AbortSignal) {
+	const next = await request<MistakeReviewQuestion>("POST", { mistakeId, revisit }, signal, loadError);
+	if (typeof next.id !== "string" || typeof next.question !== "string" || !Array.isArray(next.options) ||
+		next.options.length !== 4 || next.options.some(option => typeof option !== "string")) throw new Error(loadError);
+	return next;
+}
+
+type DrillProps = { queue: MistakeDrillQueue; onDone: (reviewed: number, fixed: number) => void };
+
+export function MistakeDrill(props: DrillProps) {
+	return <DrillRun key={JSON.stringify([props.queue.revisit, props.queue.ids])} {...props} />;
+}
+
+function DrillRun({ queue, onDone }: DrillProps) {
 	const [index, setIndex] = useState(0);
 	const [retry, setRetry] = useState(0);
 	const [question, setQuestion] = useState<MistakeReviewQuestion>();
@@ -41,6 +54,8 @@ export function MistakeDrill({ queue, onDone }: { queue: MistakeDrillQueue; onDo
 	const [grading, setGrading] = useState(false);
 	const [attempted, setAttempted] = useState(false);
 	const generator = useRef<AbortController | null>(null);
+	const prefetched = useRef(new Map<number, { promise: Promise<MistakeReviewQuestion | undefined>; controller: AbortController; startedAt: number }>());
+	const mounted = useRef(false);
 	const progress = useRef({ reviewed: 0, fixed: 0 });
 	const submitting = useRef(false);
 	const stopping = useRef(false);
@@ -48,22 +63,46 @@ export function MistakeDrill({ queue, onDone }: { queue: MistakeDrillQueue; onDo
 	const mistakeId = queue.ids[index]!;
 
 	useEffect(() => {
-		const controller = new AbortController();
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+			for (const pending of prefetched.current.values()) pending.controller.abort();
+			prefetched.current.clear();
+		};
+	}, []);
+
+	useEffect(() => {
+		const cached = prefetched.current.get(index);
+		prefetched.current.delete(index);
+		// The server expires unused cards after 15 minutes.
+		const prefetchedCard = cached && Date.now() - cached.startedAt < 14 * 60_000 ? cached : undefined;
+		if (!prefetchedCard) cached?.controller.abort();
+		const controller = prefetchedCard?.controller ?? new AbortController();
 		generator.current = controller;
-		void request<MistakeReviewQuestion>("POST", { mistakeId, revisit: queue.revisit }, controller.signal, loadError)
-			.then(next => {
-				if (controller.signal.aborted) return;
-				if (typeof next.id !== "string" || typeof next.question !== "string" || !Array.isArray(next.options) ||
-					next.options.length !== 4 || next.options.some(option => typeof option !== "string")) throw new Error(loadError);
-				setQuestion(next);
-			})
+		void (async () => {
+			const prepared = await prefetchedCard?.promise;
+			controller.signal.throwIfAborted();
+			return prepared ?? loadQuestion(mistakeId, queue.revisit, controller.signal);
+		})()
+			.then(next => { if (!controller.signal.aborted) setQuestion(next); })
 			.catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
 		return () => controller.abort();
-	}, [mistakeId, queue.revisit, retry]);
+	}, [index, mistakeId, queue.revisit, retry]);
+
+	useEffect(() => {
+		const next = index + 1;
+		const nextId = queue.ids[next];
+		if (!question || !nextId || stopping.current || prefetched.current.has(next)) return;
+		const controller = new AbortController();
+		const promise = loadQuestion(nextId, queue.revisit, controller.signal).catch(() => undefined);
+		prefetched.current.set(next, { promise, controller, startedAt: Date.now() });
+	}, [index, question, queue.ids, queue.revisit]);
 
 	const stop = () => {
 		stopping.current = true;
 		generator.current?.abort();
+		for (const pending of prefetched.current.values()) pending.controller.abort();
+		prefetched.current.clear();
 		if (submitting.current) return "blocked" as const;
 		if (!closed.current) {
 			closed.current = true;
@@ -84,14 +123,16 @@ export function MistakeDrill({ queue, onDone }: { queue: MistakeDrillQueue; onDo
 				!question.options[result.correctIndex] || typeof result.explanation !== "string") throw new Error(gradeError);
 			progress.current.reviewed++;
 			if (result.passed) progress.current.fixed++;
-			setFeedback(result);
+			if (mounted.current) setFeedback(result);
 		} catch (failure) {
-			setError(failure instanceof Error ? failure.message : gradeError);
+			if (mounted.current) setError(failure instanceof Error ? failure.message : gradeError);
 		} finally {
 			void refreshMistakes(true);
 			submitting.current = false;
-			setGrading(false);
-			if (stopping.current) stop();
+			if (mounted.current) {
+				setGrading(false);
+				if (stopping.current) stop();
+			}
 		}
 	};
 

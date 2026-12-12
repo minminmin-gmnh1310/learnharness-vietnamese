@@ -30,7 +30,7 @@ const { createChatGPT, fileStore } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
-const { desktopAPIHeaders } = require("./desktop-api.cjs");
+const { desktopAPIHeaders, HEADER: DESKTOP_API_HEADER } = require("./desktop-api.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
 const { readPortableProfile, createBrowserServiceProfile, removeBrowserServiceProfile, sweepBrowserServiceProfiles } = require("./portable-profile.cjs");
@@ -176,6 +176,7 @@ let subscriptions = null;
 let subscriptionChild = null;
 // Per-launch request capability, never OAuth tokens and never renderer state.
 let desktopAPISecret = null;
+let logStream = null;
 let reopenWindow = null;
 const trustedAppWindows = new Set();
 
@@ -211,6 +212,31 @@ function freePort() {
  *  effect on the next model call — no restart. Real environment variables
  *  still win over the file inside the child (its documented rule). */
 
+function openLog() {
+	try {
+		const dir = path.join(app.getPath("userData"), "logs");
+		fs.mkdirSync(dir, { recursive: true });
+		const stream = fs.createWriteStream(path.join(dir, "main.log"), { flags: "a" });
+		logStream = stream;
+		stream.on("error", () => { if (logStream === stream) logStream = null; });
+	} catch {
+		/* The console remains available when the log cannot be opened. */
+	}
+}
+
+function closeLog(event) {
+	const stream = logStream;
+	logStream = null;
+	if (!stream || stream.destroyed) return;
+	event.preventDefault();
+	const timeout = setTimeout(() => stream.destroy(), 250);
+	stream.once("close", () => {
+		clearTimeout(timeout);
+		app.quit();
+	});
+	stream.end();
+}
+
 function log(line) {
 	const stamp = new Date().toISOString();
 	// The stdout write is guarded (EPIPE hardening, 2026-10-10): a packaged
@@ -222,15 +248,7 @@ function log(line) {
 	} catch {
 		/* stdout gone — userData/logs/main.log still carries it */
 	}
-	// Belt and braces: also append to userData/logs so a misbehaving child
-	// can be diagnosed after the window is gone. Best effort only.
-	try {
-		const dir = path.join(app.getPath("userData"), "logs");
-		fs.mkdirSync(dir, { recursive: true });
-		fs.appendFileSync(path.join(dir, "main.log"), `[${stamp}] ${line}\n`);
-	} catch {
-		/* best effort */
-	}
+	logStream?.write(`[${stamp}] ${line}\n`);
 }
 
 function startServer(port) {
@@ -282,20 +300,30 @@ function startServer(port) {
 	});
 }
 
-/** No "ready" event exists — poll until the server answers (docs-confirmed). */
-function waitUntilUp(url, tries = 150) {
+/** Probe the server without running a page render. The ordinary API
+ *  capability applies to health too. */
+function waitUntilUp(url, timeoutMs = 30_000) {
+	const endpoint = new URL("/api/health", url);
+	const until = Date.now() + timeoutMs;
 	return new Promise((resolve, reject) => {
-		const attempt = (n) => {
-			const req = http.get(url, (res) => {
-				res.resume();
-				resolve(res.statusCode !== undefined);
-			});
-			req.on("error", () => {
-				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 200);
-			});
+		const retry = () => {
+			if (Date.now() >= until) reject(new Error(`server health check timed out on ${url}`));
+			else setTimeout(attempt, 50);
 		};
-		attempt(tries);
+		const attempt = () => {
+			const remaining = until - Date.now();
+			if (remaining <= 0) { retry(); return; }
+			let responded = false;
+			const req = http.get(endpoint, { headers: { [DESKTOP_API_HEADER]: desktopAPISecret } }, (res) => {
+				responded = true;
+				res.resume();
+				if (res.statusCode === 200) resolve();
+				else retry();
+			});
+			req.setTimeout(Math.min(1_000, remaining), () => req.destroy(new Error("health probe timed out")));
+			req.once("error", () => { if (!responded) retry(); });
+		};
+		attempt();
 	});
 }
 
@@ -720,10 +748,12 @@ async function main() {
 
 	// The child must not outlive us — cover every quit path.
 	app.on("before-quit", killServer);
+	app.once("will-quit", closeLog);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
 	await app.whenReady();
+	openLog();
 
 	// Read the same record/custom theme the server uses before constructing
 	// any native window, including the external development shell.
@@ -763,10 +793,11 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
-		await subscriptions.ready;
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
 		await startServer(new URL(url).port);
+		void subscriptions.snapshot().then(snapshot => subscriptionChild?.send(snapshot))
+			.catch(() => log("subscription startup snapshot unavailable"));
 		await waitUntilUp(url);
 		log(`server up: ${url}`);
 	} else {

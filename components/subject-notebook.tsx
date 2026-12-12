@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { BookOpenIcon } from "lucide-react";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
 import { HostDialog } from "@/components/host-dialog";
@@ -137,9 +137,10 @@ export function SubjectNotebook({ subjectId, subjectName, studyMode = DEFAULT_ST
 		}
 	};
 
-	const copy = async (markdown: string) => {
+	const copy = useCallback(async (markdown: string) => {
 		setCopyStatus(await copyText(markdown) ? "Đã sao chép" : "Không sao chép được.");
-	};
+	}, []);
+	const openSource = useCallback(() => { setOpen(false); onOpenSource?.(); }, [onOpenSource]);
 	const count = snapshot?.rawEntries.length;
 	const guide = snapshot?.savedCompiled?.compiledMarkdown;
 	return <>
@@ -183,7 +184,7 @@ export function SubjectNotebook({ subjectId, subjectName, studyMode = DEFAULT_ST
 					{guide && <HostMarkdown text={guide} />}
 				</>}
 				{tab === "raw" && !!count && snapshot && <RawNotes entries={snapshot.rawEntries} subjectName={subjectName} filename={filename} copy={copy}
-					onOpenSource={() => { setOpen(false); onOpenSource?.(); }} />}
+					onOpenSource={openSource} />}
 				<span role="status" className="text-xs text-muted-foreground">{copyStatus}</span>
 			</div>
 		</HostDialog>
@@ -225,6 +226,25 @@ function NotebookModelFields({ studyMode, model, pendingProvider, disabled, onPr
 	</>;
 }
 
+const NoteCard = memo(function NoteCard({ entry, copy, onOpenSource }: {
+	entry: SubjectNotebookEntry;
+	copy: (markdown: string) => Promise<void>;
+	onOpenSource: () => void;
+}) {
+	return <article className="space-y-2 rounded-lg border p-3 [content-visibility:auto] [contain-intrinsic-size:auto_120px]">
+		<div className="flex flex-wrap items-baseline justify-between gap-2">
+			<h4 className="font-medium">{entry.sessionOrder}. {entry.title}</h4>
+			<Button type="button" size="sm" variant="ghost" onClick={() => void copy(formatNotebookNoteMarkdown(entry))}>Sao chép ghi chú</Button>
+		</div>
+		<Link href={`/chat/${encodeURIComponent(entry.sessionId)}`} onNavigate={onOpenSource} className="block text-xs text-muted-foreground underline">Từ: {entry.sessionTitle}</Link>
+		<HostMarkdown text={entry.markdown} />
+	</article>;
+});
+
+function normalizeNoteSearch(value: string) {
+	return value.normalize("NFC").toLocaleLowerCase("vi");
+}
+
 function RawNotes({ entries, subjectName, filename, copy, onOpenSource }: {
 	entries: readonly SubjectNotebookEntry[];
 	subjectName: string;
@@ -234,21 +254,19 @@ function RawNotes({ entries, subjectName, filename, copy, onOpenSource }: {
 }) {
 	const [grouped, setGrouped] = useState(false);
 	const [query, setQuery] = useState("");
+	const deferredQuery = useDeferredValue(query);
 	const [session, setSession] = useState("");
-	const sessions = [...new Map(entries.map(entry => [entry.sessionId, entry])).values()]
-		.sort((a, b) => b.sessionCreatedAt.localeCompare(a.sessionCreatedAt) || a.sessionId.localeCompare(b.sessionId));
+	const sessions = useMemo(() => [...new Map(entries.map(entry => [entry.sessionId, entry])).values()]
+		.sort((a, b) => b.sessionCreatedAt.localeCompare(a.sessionCreatedAt) || a.sessionId.localeCompare(b.sessionId)), [entries]);
+	const index = useMemo(() => entries.map(entry => ({ entry,
+		search: [entry.title, entry.markdown, entry.sessionTitle].map(normalizeNoteSearch),
+	})), [entries]);
 	const activeSession = sessions.some(entry => entry.sessionId === session) ? session : "";
-	const needle = query.trim().normalize("NFC").toLocaleLowerCase("vi");
-	const visible = entries.filter(entry => (!activeSession || entry.sessionId === activeSession) &&
-		[entry.title, entry.markdown, entry.sessionTitle].some(value => value.normalize("NFC").toLocaleLowerCase("vi").includes(needle)));
-	const renderNote = (entry: SubjectNotebookEntry) => <article key={entry.id} className="space-y-2 rounded-lg border p-3">
-		<div className="flex flex-wrap items-baseline justify-between gap-2">
-			<h4 className="font-medium">{entry.sessionOrder}. {entry.title}</h4>
-			<Button type="button" size="sm" variant="ghost" onClick={() => void copy(formatNotebookNoteMarkdown(entry))}>Sao chép ghi chú</Button>
-		</div>
-		<Link href={`/chat/${encodeURIComponent(entry.sessionId)}`} onNavigate={onOpenSource} className="block text-xs text-muted-foreground underline">Từ: {entry.sessionTitle}</Link>
-		<HostMarkdown text={entry.markdown} />
-	</article>;
+	const needle = normalizeNoteSearch(deferredQuery.trim());
+	const visible = useMemo(() => index.flatMap(({ entry, search }) =>
+		(!activeSession || entry.sessionId === activeSession) && search.some(value => value.includes(needle)) ? [entry] : []),
+	[index, activeSession, needle]);
+	const renderNote = (entry: SubjectNotebookEntry) => <NoteCard key={entry.id} entry={entry} copy={copy} onOpenSource={onOpenSource} />;
 
 	return <div className="space-y-3">
 		<div className="flex flex-wrap gap-2">

@@ -55,10 +55,17 @@ export function collectSessionNotebookNotes(
 	return [...sessionNotebookOccurrences(messages, read)].map(({ note }) => note);
 }
 
+export interface SessionNotebookOccurrence {
+	note: NotebookNote;
+	messageId: string;
+	timestamp: number;
+	index: number;
+}
+
 export function* sessionNotebookOccurrences(
 	messages: readonly LhMessage[],
 	read = extractNotebookNotes,
-) {
+): Generator<SessionNotebookOccurrence> {
 	const failedOutputs = failedOutputCallIds(messages);
 	for (const message of messages) {
 		if (message.role !== "assistant") continue;

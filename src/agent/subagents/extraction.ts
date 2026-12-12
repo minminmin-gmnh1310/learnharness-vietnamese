@@ -1320,7 +1320,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// usage log to append to — the record's death is the user's choice
 		// and its partial spend logs with it (appendSourceUsage below
 		// already no-ops for a vanished source; the chat path guards here).
-		if (run.kind === "chat" && !chatStore.getChat(run.chatId)) return;
+		if (run.kind === "chat" && !chatStore.getChatSourceMetadata(run.chatId)) return;
 		const entry: ExtractionRunUsage = {
 			startedAt: run.startedAt,
 			at: new Date().toISOString(),
@@ -1432,7 +1432,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								const auditResult = await audit(jobKey, chatId, extractionLanguage, findings, { chatId });
 								setPhase(jobKey, "merging", "chat", undefined, part);
 								// Never merge for a session deleted during a run.
-								if (!chatStore.getChat(chatId)) {
+								if (!chatStore.getChatSourceMetadata(chatId)) {
 									const gone = new Error(`chat deleted mid-run: ${chatId}`);
 									gone.name = "AbortError";
 									throw gone;
@@ -1466,7 +1466,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				(r): r is PromiseRejectedResult =>
 					r.status === "rejected" && !(r.reason instanceof Error && r.reason.name === "AbortError"),
 			);
-			if (!background && nonAbortFailures.length > 0 && chatStore.getChat(chatId)) {
+			if (!background && nonAbortFailures.length > 0 && chatStore.getChatSourceMetadata(chatId)) {
 				const reasonText = formatExtractionError(nonAbortFailures[0]!.reason);
 				const summary =
 					settled.some((r) => r.status === "fulfilled")
@@ -1480,7 +1480,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			);
 			return stats;
 		} catch (err) {
-			if (!background && !(err instanceof Error && err.name === "AbortError") && chatStore.getChat(chatId)) {
+			if (!background && !(err instanceof Error && err.name === "AbortError") && chatStore.getChatSourceMetadata(chatId)) {
 				setExtractionError(chatId, formatExtractionError(err));
 			}
 			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
@@ -1552,7 +1552,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		} catch (err) {
 			if (preparing?.controller.signal.aborted) return { status: "cancelled" };
 			if (!(err instanceof ModelsNotConfiguredError) && !(err instanceof ProviderKeyMissingError)) {
-				if (!background && chatStore.getChat(chatId)) {
+				if (!background && chatStore.getChatSourceMetadata(chatId)) {
 					setExtractionError(chatId, formatExtractionError(err));
 				}
 				console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);

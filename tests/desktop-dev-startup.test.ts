@@ -11,6 +11,7 @@ import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { GET as health } from "../app/api/health/route";
 
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
 const mainSource = readFileSync(mainFile, "utf8"), mainRequire = createRequire(mainFile);
@@ -113,11 +114,17 @@ function boot(dataDir?: string) {
 	const menu = new Map<string, () => void>();
 	const requests = new Map<string, (event: unknown) => Promise<unknown>>();
 	const opened: string[] = [];
+	const logFiles: string[] = [], logWrites: string[] = [];
+	const diskLog = Object.assign(new EventEmitter(), {
+		destroyed: false, write: (line: string) => logWrites.push(line),
+		end() { diskLog.destroyed = true; diskLog.emit("close"); },
+	});
+	let quits = 0;
 	const allWindows: FakeWindow[] = [];
 	let focused: FakeWindow | null = null;
 	const app = Object.assign(new EventEmitter(), {
 		setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false,
-		quit() {}, whenReady: async () => {}, exit: (code: number) => exits.push(code), isPackaged: false,
+		quit() { quits++; }, whenReady: async () => {}, exit: (code: number) => exits.push(code), isPackaged: false,
 	});
 	class FakeWindow extends EventEmitter {
 		zoom = 1;
@@ -141,18 +148,22 @@ function boot(dataDir?: string) {
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 	};
 	const context = {
-		require: (id: string) => id === "electron" ? electron : id === "node:fs" ? { mkdirSync() {}, appendFileSync() {}, promises }
+		require: (id: string) => id === "electron" ? electron : id === "node:fs" ? {
+			mkdirSync() {}, createWriteStream(file: string) { logFiles.push(file); return diskLog; }, promises,
+		}
 			: id === "./appearance-chrome.cjs" ? { ...mainRequire(id), readAppearance: () => ({ mode: "dark", background: "#141414" }) }
 			: id === "./dev-server-readiness.cjs" ? { waitForDevServer: (url: string, { signal }: { signal: AbortSignal }) => {
 				probes.push({ url, signal }); signal.addEventListener("abort", () => fail(signal.reason), { once: true }); return readiness;
 			} } : mainRequire(id),
 		process: Object.assign(new EventEmitter(), { platform: "darwin", argv: [], env: { LH_DEV_URL: "http://localhost:3000", LH_DATA_DIR: dataDir } }),
-		__dirname: dirname(mainFile), AbortController, URL,
+		__dirname: dirname(mainFile), AbortController, URL, setTimeout, clearTimeout,
 		console: { log: (line: string) => logs.push(line) },
 	};
 	runInNewContext(mainSource, context, { filename: mainFile });
 	const done = runInNewContext("main()", context) as Promise<void>;
-	return { app, windows, exits, logs, probes, ready, fail, done, allWindows, opened, menu, requests,
+	const probeHealth = runInNewContext("(url, secret) => { desktopAPISecret = secret; return waitUntilUp(url, 1000); }", context) as (url: string, secret: string) => Promise<void>;
+	return { app, windows, exits, logs, probes, ready, fail, done, allWindows, opened, menu, requests, probeHealth, logFiles, logWrites, diskLog,
+		get quits() { return quits; },
 		focus: (win: FakeWindow | null) => { focused = win; }, newWindow: () => new FakeWindow() };
 }
 
@@ -213,4 +224,30 @@ describe("real Electron main dev startup wiring", () => {
 		f.allWindows.splice(0);
 		for (const action of [actual, up, down]) assert.doesNotThrow(action);
 	});
+});
+
+it("checks the protected health route and retries a non-200 response without rendering a page", async () => {
+	const f = boot(); await delay(0); f.ready(); await f.done;
+	const requests: [string | undefined, string | string[] | undefined][] = [];
+	await endpoint((req, res) => {
+		requests.push([req.url, req.headers["x-learnharness-desktop"]]);
+		res.writeHead(requests.length === 1 ? 503 : 200).end();
+	}, async url => { await f.probeHealth(url, "test-capability"); });
+	assert.deepEqual(requests, [["/api/health", "test-capability"], ["/api/health", "test-capability"]]);
+	const response = health();
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("Cache-Control"), "no-store");
+	assert.deepEqual(await response.json(), { ok: true });
+});
+
+it("uses one async log stream and closes it on quit", async () => {
+	const f = boot(); await delay(0); f.ready(); await f.done;
+	assert.equal(f.logFiles.length, 1);
+	assert.ok(f.logWrites.length > 0);
+	const quitsBeforeClosing = f.quits;
+	let delayed = false;
+	f.app.emit("will-quit", { preventDefault() { delayed = true; } });
+	assert.equal(delayed, true);
+	assert.equal(f.diskLog.destroyed, true);
+	assert.equal(f.quits, quitsBeforeClosing + 1);
 });

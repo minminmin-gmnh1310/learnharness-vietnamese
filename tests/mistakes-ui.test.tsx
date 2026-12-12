@@ -27,7 +27,7 @@ const original: readonly MistakeListItem[] = [
 	{ ...item, id: "unassigned", subjectId: null, question: "Xác định số nguyên." },
 ];
 
-async function fixture({ failGeneration = false, holdMistake, failGrade = false }: { failGeneration?: boolean; holdMistake?: string; failGrade?: boolean } = {}) {
+async function fixture({ failGeneration = false, holdMistake, failPrefetch, failGrade = false }: { failGeneration?: boolean; holdMistake?: string; failPrefetch?: string; failGrade?: boolean } = {}) {
 	const pushed: string[] = [];
 	const drills: unknown[] = [];
 	const requests: string[] = [];
@@ -60,6 +60,7 @@ async function fixture({ failGeneration = false, holdMistake, failGrade = false 
 					const body = JSON.parse(String(init.body)) as { mistakeId: string; revisit: boolean };
 					drills.push(body);
 					if (failGeneration) { failGeneration = false; return new Response("<html>Bad Gateway</html>", { status: 502 }); }
+					if (body.mistakeId === failPrefetch) { failPrefetch = undefined; return new Response(null, { status: 502 }); }
 					if (body.mistakeId === holdMistake) return new Promise<Response>((_resolve, reject) => {
 						init.signal?.addEventListener("abort", () => { cancelled++; reject(init.signal?.reason); }, { once: true });
 					});
@@ -155,6 +156,9 @@ test("all open, subject and individual drills stay on /mistakes and persist one 
 		await f.click(button("Ôn dồn lỗi (4)"));
 		const drill = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
 		assert.match(drill().textContent!, /Lỗi 1\/4/);
+		assert.deepEqual(f.drills.slice(0, 2), [
+			{ mistakeId: "derivative", revisit: false }, { mistakeId: "integral", revisit: false },
+		]);
 		await f.click(button("Dừng ôn", drill()));
 		await f.click(button("Giải tích(2)"));
 		const card = cards()[0]!;
@@ -184,10 +188,11 @@ test("all open, subject and individual drills stay on /mistakes and persist one 
 		assert.match(drill().textContent!, /Đang tạo câu ôn mới/);
 		await f.click(button("Dừng ôn", drill()));
 		assert.equal(drill(), null);
-		assert.equal(f.cancelled, 1);
+		assert.equal(f.cancelled, 2);
 		assert.match(document.body.textContent!, /Đã ôn 1\/2 lỗi · Xử lý xong 1 lỗi/);
 		assert.deepEqual(f.drills, [
-			{ mistakeId: "derivative", revisit: false }, { mistakeId: "derivative", revisit: true },
+			{ mistakeId: "derivative", revisit: false }, { mistakeId: "integral", revisit: false },
+			{ mistakeId: "derivative", revisit: true },
 			{ mistakeId: "derivative", revisit: false }, { mistakeId: "integral", revisit: false },
 		]);
 		assert.deepEqual(f.answers, [{ id: "derivative", selection: 1 }, { id: "derivative", selection: 0 }]);
@@ -195,6 +200,35 @@ test("all open, subject and individual drills stay on /mistakes and persist one 
 		assert.deepEqual(f.pushed, []);
 		assert.ok(!f.requests.includes("/api/chats"));
 	} finally { await f.close(); }
+});
+
+for (const failPrefetch of [undefined, "integral"]) {
+	test(failPrefetch ? "failed prefetch retries only when the learner advances" : "completed prefetch is reused when the learner advances", async () => {
+		const f = await fixture({ failPrefetch });
+		const integralRequests = () => f.drills.filter((body) => (body as { mistakeId: string }).mistakeId === "integral").length;
+		try {
+			await f.click(button("Giải tích(2)"));
+			await f.click(button("Ôn dồn lỗi môn này (2)"));
+			const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+			assert.equal(integralRequests(), 1);
+			assert.equal(dialog.querySelector('[role="alert"]'), null);
+			await f.click(button("A.Một", dialog));
+			await f.click(button("Kiểm tra đáp án", dialog));
+			await f.click(button("Câu tiếp theo", dialog));
+			assert.match(dialog.textContent!, /Lỗi 2\/2.*Câu ôn mới/s);
+			assert.equal(integralRequests(), failPrefetch ? 2 : 1);
+		} finally { await f.close(); }
+	});
+}
+
+test("unmount aborts the pending prefetch without grading another mistake", async () => {
+	const f = await fixture({ holdMistake: "integral" });
+	try {
+		await f.click(button("Ôn dồn lỗi (4)"));
+		assert.equal(f.drills.length, 2);
+	} finally { await f.close(); }
+	assert.equal(f.cancelled, 1);
+	assert.deepEqual(f.answers, []);
 });
 
 test("inline drill safely retries non-JSON errors and Escape cancels", async () => {

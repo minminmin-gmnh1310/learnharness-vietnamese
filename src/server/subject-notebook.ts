@@ -3,7 +3,6 @@ import { piEngineForSpec } from "../agent/models.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import type { Subject } from "../core/contracts/subject.ts";
-import { sessionNotebookOccurrences } from "../core/notebook-notes.ts";
 import { sameAgentModel, STUDY_ROLE_EFFORTS, type AgentModelRef } from "../core/settings.ts";
 import { subjectNotebookDefaultRoute, type CompiledSubjectNotebook, type SubjectNotebookEntry, type SubjectNotebookSnapshot } from "../core/subject-notebook.ts";
 import { providerKeyPresent } from "./keys.ts";
@@ -15,12 +14,10 @@ export function readSubjectNotebook(id: string): SubjectNotebookSnapshot | null 
 	const rawEntries: SubjectNotebookEntry[] = [];
 	for (const summary of stores.chatStore.listChats()) {
 		if (summary.subjectId !== id) continue;
-		const session = stores.chatStore.getChat(summary.id);
-		if (session?.subjectId !== id) continue;
 		let sessionOrder = 0;
-		for (const { note, messageId, timestamp, index } of sessionNotebookOccurrences(session.messages)) {
-			rawEntries.push({ ...note, id: JSON.stringify([session.id, messageId, index]), sessionId: session.id,
-				sessionTitle: session.title, sessionCreatedAt: session.createdAt, timestamp, sessionOrder: ++sessionOrder });
+		for (const { note, messageId, timestamp, index } of stores.chatStore.getChatNotebookNotes(summary.id)) {
+			rawEntries.push({ ...note, id: JSON.stringify([summary.id, messageId, index]), sessionId: summary.id,
+				sessionTitle: summary.title, sessionCreatedAt: summary.createdAt, timestamp, sessionOrder: ++sessionOrder });
 		}
 	}
 	rawEntries.sort((a, b) => a.timestamp - b.timestamp || a.sessionCreatedAt.localeCompare(b.sessionCreatedAt)

@@ -10,6 +10,7 @@
  */
 
 import type { LhMessage } from "./native-messages.ts";
+import type { SessionNotebookOccurrence } from "./notebook-notes.ts";
 import type { PluginAgentRecord } from "./plugin-agents.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
@@ -64,6 +65,8 @@ export interface ChatStore {
 		initial?: { titleSource: ChatRecord["titleSource"]; messages?: LhMessage[] }): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
+	getChatSourceMetadata(id: string): { title: string; subjectId: string | null } | undefined;
+	getChatNotebookNotes(id: string): SessionNotebookOccurrence[];
 	/** All sessions, newest activity first (the sidebar's list view). */
 	listChats(): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent

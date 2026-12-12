@@ -17,6 +17,7 @@ import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSn
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
+import { sessionNotebookOccurrences, type SessionNotebookOccurrence } from "../core/notebook-notes.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 import { createFileCache } from "./file-cache.ts";
@@ -26,6 +27,7 @@ const metadataCache = createFileCache<{
 	subjectId: string | null;
 	summary: ChatSummary | null;
 	extractions: ExtractionRunUsage[] | undefined;
+	notebookNotes: SessionNotebookOccurrence[];
 } | null>();
 
 const trashDir = path.join(/* turbopackIgnore: true */ PATHS.data, "trash", "chats");
@@ -190,7 +192,12 @@ function chatMetadata(id: string) {
 			console.error(`[chat ${id}] summary projection failed:`, err);
 			entry = null;
 		}
-		return { title: record.title, subjectId: record.subjectId ?? null, summary: entry, extractions };
+		let notebookNotes: SessionNotebookOccurrence[] = [];
+		if (Array.isArray(messages)) {
+			try { notebookNotes = [...sessionNotebookOccurrences(messages)]; }
+			catch (error) { console.error(`[chat ${id}] notebook projection failed:`, error); }
+		}
+		return { title: record.title, subjectId: record.subjectId ?? null, summary: entry, extractions, notebookNotes };
 	});
 }
 
@@ -378,6 +385,7 @@ export const chatStore = {
 		return metadata ? { title: metadata.title, subjectId: metadata.subjectId } : undefined;
 	},
 	getChatExtractions: (id: string) => structuredClone(chatMetadata(id)?.extractions),
+	getChatNotebookNotes: (id: string) => structuredClone(chatMetadata(id)?.notebookNotes ?? []),
 	saveMessages,
 	saveImageSnapshot,
 	saveTree,
@@ -397,6 +405,5 @@ export const chatStore = {
 	trashChat: typeof trashChat;
 	restoreTrashedChat: typeof restoreTrashedChat;
 	deleteTrashedChat: typeof deleteTrashedChat;
-	getChatSourceMetadata(id: string): { title: string; subjectId: string | null } | undefined;
 	getChatExtractions(id: string): ExtractionRunUsage[] | undefined;
 };

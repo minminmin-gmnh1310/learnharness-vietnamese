@@ -203,6 +203,13 @@ describe("pickNearest (distance-check picking)", () => {
 	test("empty node list picks nothing", () => {
 		assert.equal(pickNearest([], 0, 0, 100), null);
 	});
+
+	test("skips hidden nodes and optionally excludes implication nodes without changing distance order", () => {
+		const candidates = [{ id: "hidden", x: 0, y: 0 }, { id: "arg_a", x: 1, y: 0 }, { id: "visible", x: 2, y: 0 }];
+		const visible = new Set(["arg_a", "visible"]);
+		assert.equal(pickNearest(candidates, 0, 0, 5, visible)?.id, "arg_a");
+		assert.equal(pickNearest(candidates, 0, 0, 5, visible, true)?.id, "visible");
+	});
 });
 
 describe("sanitizeRegionTuning (dev number inputs)", () => {

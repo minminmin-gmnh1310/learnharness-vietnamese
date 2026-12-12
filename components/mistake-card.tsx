@@ -42,7 +42,7 @@ export const MistakeCard = memo(function MistakeCard({ item, subject, busy, dril
 	const [expanded, setExpanded] = useState(false);
 	const detailsId = useId();
 	return (
-		<article data-testid="mistake-card" className="rounded-xl border border-border/80 bg-card">
+		<article data-testid="mistake-card" className="rounded-xl border border-border/80 bg-card [content-visibility:auto] [contain-intrinsic-size:auto_120px]">
 			<header className="flex items-start gap-3 px-4 py-3">
 				<div className="min-w-0 flex-1">
 					<div className={cn("break-words text-sm font-medium", !expanded && "max-h-20 overflow-hidden")}>
