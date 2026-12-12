@@ -67,6 +67,19 @@ it("guides natural Vietnamese throughout questioning, explanation and feedback",
 	assert.match(practice, /Conclude before posing the next/);
 });
 
+it("orients a new Plan step after the prediction and records only taught substance", () => {
+	const prompt = teacherAgent.composeInstructions("teacher");
+	assert.match(prompt, /đợi người học trả lời, nối với câu trả lời bằng một câu ngắn, rồi định hướng ngay trước khi giải thích chi tiết/);
+	assert.match(prompt, /không có câu hỏi mở đầu, định hướng ngay khi bắt đầu giảng bước đó/);
+	assert.match(prompt, /Định hướng đúng một lần cho mỗi bước mới trong Plan/);
+	assert.match(prompt, /1–2 câu ngắn[\s\S]*2–4 ý cốt lõi/);
+	assert.match(prompt, /Không lặp lại khi tiếp tục, sửa sai hoặc trả lời thêm trong cùng bước/);
+	assert.match(prompt, /trong Luyện tập \(Practice\), Hỏi bên lề hoặc giữa lượt làm quiz/);
+	assert.match(prompt, /Không chép phần định hướng đầu bước vào `:::notebook`[\s\S]*định nghĩa, công thức, điều kiện áp dụng/);
+	assert.match(prompt, /định hướng ngay theo quy tắc ở phần giảng bài\. Sau đó mới giải thích/);
+	assert.doesNotMatch(teacherAgent.composeInstructions("practice"), /Định hướng đúng một lần cho mỗi bước mới/);
+});
+
 it("composes role-specific study guidance and keeps balanced prompts and local overrides", () => {
 	const expected = {
 		prober: [/at most two targeted diagnostic questions/, /explain mechanisms or reason through targeted cases/],

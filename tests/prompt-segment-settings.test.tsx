@@ -76,7 +76,7 @@ it("edits one segment with recoverable Settings writes and refreshes without Pro
 				return replyJson({ path, deleted: true, switchCleared });
 			}
 			if (url === "/api/keys") return replyJson({ keys: [] });
-			if (url === "/api/models") return replyJson({ models: [], slots: {} });
+			if (url === "/api/models") return replyJson({ models: [], providers: [], slots: {} });
 			if (url === "/api/search") return replyJson({ available: false });
 			throw new Error(`Unexpected fetch: ${url}`);
 		},
