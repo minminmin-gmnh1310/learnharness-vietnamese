@@ -3,7 +3,7 @@ import path from "node:path";
 import { SUBJECTS_FILE } from "../../config.ts";
 import type { Subject } from "../core/contracts/subject.ts";
 import type { SubjectStore } from "../core/ports.ts";
-import { isStudyMode } from "../core/settings.ts";
+import { isAgentModelRef, isStudyMode, type AgentModelRef } from "../core/settings.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { createFileCache } from "./file-cache.ts";
 import type { CompiledSubjectNotebook } from "../core/subject-notebook.ts";
@@ -13,6 +13,7 @@ interface Ledger {
 	subjects: Subject[];
 	graphFingerprints?: Record<string, string>;
 	notebooks?: Record<string, CompiledSubjectNotebook>;
+	notebookModels?: Record<string, AgentModelRef>;
 }
 
 const cache = createFileCache<Ledger>();
@@ -56,6 +57,8 @@ export const subjectStore: SubjectStore & {
 	saveGraphFingerprint(id: string, fingerprint: string): void;
 	readNotebook(id: string): CompiledSubjectNotebook | null;
 	saveNotebook(id: string, value: CompiledSubjectNotebook): void;
+	readNotebookModel(id: string): AgentModelRef | undefined;
+	saveNotebookModel(id: string, model: AgentModelRef | undefined): boolean;
 } = {
 	list: () => structuredClone(read().subjects),
 	get: (id) => structuredClone(read().subjects.find((subject) => subject.id === id) ?? null),
@@ -75,7 +78,9 @@ export const subjectStore: SubjectStore & {
 		delete graphFingerprints[id];
 		const notebooks = { ...ledger.notebooks };
 		delete notebooks[id];
-		write({ ...ledger, subjects, graphFingerprints, notebooks });
+		const notebookModels = { ...ledger.notebookModels };
+		delete notebookModels[id];
+		write({ ...ledger, subjects, graphFingerprints, notebooks, notebookModels });
 		return true;
 	},
 	graphFingerprint(id) {
@@ -97,5 +102,18 @@ export const subjectStore: SubjectStore & {
 		const ledger = read();
 		if (!ledger.subjects.some((subject) => subject.id === id)) throw new Error("Subject disappeared");
 		write({ ...ledger, notebooks: { ...ledger.notebooks, [id]: value } });
+	},
+	readNotebookModel(id) {
+		const model = read().notebookModels?.[id];
+		if (isAgentModelRef(model)) return { provider: model.provider, id: model.id };
+	},
+	saveNotebookModel(id, model) {
+		const ledger = read();
+		if (!ledger.subjects.some(subject => subject.id === id)) return false;
+		const notebookModels = { ...ledger.notebookModels };
+		if (model) notebookModels[id] = { provider: model.provider, id: model.id };
+		else delete notebookModels[id];
+		write({ ...ledger, notebookModels });
+		return true;
 	},
 };

@@ -7,6 +7,7 @@ import { Home } from "../components/home.tsx";
 import { SessionRow } from "../components/sidebar.tsx";
 import { buildSubjectSessionGroups, SubjectSidebarSection } from "../components/subject-sidebar.tsx";
 import { SubjectWorkspace } from "../components/subject-workspace.tsx";
+import { DeleteSessionDialog } from "../components/delete-session-dialog.tsx";
 import { graphSnapshots, sourceSnapshots } from "../components/graph-snapshots.ts";
 import { GraphCanvasRenderer } from "../components/graph-canvas.ts";
 import { graphNodeCardData } from "../components/graph-view.tsx";
@@ -245,6 +246,14 @@ it("edits the source list via desktop paths and submits the updated subject", as
 	try {
 		const dialog = document.querySelector('[role="dialog"][aria-label="Cài đặt môn học"]');
 		assert.ok(dialog);
+		const items = [...dialog.querySelectorAll("h2,h3,button")].map(element => element.textContent);
+		const files = items.indexOf("Tài liệu dùng chung");
+		for (const label of ["Trích xuất & nối Graph", "Vở ghi môn học", "Bắt đầu chat mới trong môn này"]) {
+			assert.ok(items.indexOf(label) > 0 && items.indexOf(label) < files, label);
+		}
+		assert.ok(items.indexOf("Xóa môn học") > files);
+		const list = [...dialog.querySelectorAll(".overflow-y-auto")].find(element => element.classList.contains("max-h-[260px]"));
+		assert.ok(list?.querySelector('[aria-label="Gỡ Tài liệu cũ"]'));
 		const dropZone = dialog.querySelector('input[type="file"]')?.parentElement;
 		assert.ok(dropZone);
 		await act(async () => {
@@ -261,5 +270,22 @@ it("edits the source list via desktop paths and submits the updated subject", as
 		});
 		assert.deepEqual(saved, { name: math.name, instructions: "", defaultStudyMode: "deep", sources: [{ path: "D:/course/lecture.md" }] });
 		assert.equal(closed, true);
+	} finally { await f.close(); }
+});
+
+it("moving a session to Trash shows a Vietnamese fallback for a non-JSON failure", async () => {
+	const f = await mountPluginChrome({ activate() {} }, <DeleteSessionDialog chat={chat("session", "Tên phiên")} onClose={() => {}} onDeleted={() => assert.fail()} />, {
+		fetch: async (url, init) => {
+			assert.equal(url, "/api/chats/session");
+			assert.equal(init?.method, "DELETE");
+			return new Response("<html>Bad Gateway</html>", { status: 502 });
+		},
+	});
+	try {
+		const button = [...f.document.querySelectorAll("button")].find(element => element.textContent === "Chuyển vào thùng rác");
+		assert.ok(button);
+		await f.click(button);
+		assert.equal(f.document.querySelector('[role="alert"]')?.textContent, "Không chuyển được phiên vào thùng rác.");
+		assert.equal(button.disabled, false);
 	} finally { await f.close(); }
 });

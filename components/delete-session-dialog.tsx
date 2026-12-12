@@ -76,8 +76,8 @@ function MoveToTrashDialog({ chat, onClose, onDeleted }: {
 		try {
 			const response = await fetch(`/api/chats/${encodeURIComponent(chat.id)}`, { method: "DELETE" });
 			if (!response.ok) {
-				const { error } = await response.json() as { error?: string };
-				throw new Error(error ?? "Không chuyển được phiên vào thùng rác.");
+				const data = await response.json().catch(() => null) as { error?: string } | null;
+				throw new Error(typeof data?.error === "string" && data.error.trim() ? data.error : "Không chuyển được phiên vào thùng rác.");
 			}
 			onDeleted(chat.id);
 		} catch (failure) {

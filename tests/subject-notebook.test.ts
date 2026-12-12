@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, it } from "node:test";
 import { createFauxCore, createProvider, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { GENZSHOP_PROVIDER } from "../src/core/auth-keys.ts";
 import { commentary } from "./fixtures/genzshop-commentary.ts";
 
 const dir = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "lh-subject-notebook-"));
@@ -13,7 +14,7 @@ after(() => dir.remove());
 const { stores } = await import("../src/server/stores.ts");
 const { piModels } = await import("../src/agent/models.ts");
 const { captureBackupData } = await import("../src/server/backup-data.ts");
-const { GET } = await import("../app/api/subjects/[id]/notebook/route.ts");
+const { GET, PUT } = await import("../app/api/subjects/[id]/notebook/route.ts");
 const { POST } = await import("../app/api/subjects/[id]/notebook/compile/route.ts");
 const { subjectRawNotebookMarkdown } = await import("../src/core/subject-notebook.ts");
 const { hasRunningSubjectNotebookCompile } = await import("../src/server/subject-notebook.ts");
@@ -78,6 +79,9 @@ it("aggregates active sessions, recovers GenZ notes and recompiles atomically on
 	try {
 		assert.equal((await get()).savedCompiled, null);
 		assert.equal(hasRunningSubjectNotebookCompile(), true);
+		const different = await POST(new Request("http://fixture/notebook/compile", { method: "POST",
+			body: JSON.stringify({ force: true, model: { provider: "openrouter", id: "fixture/different:free" } }) }), params);
+		assert.equal(different.status, 409);
 		await assert.rejects(backups.restore(Buffer.alloc(0)), { status: 409 });
 	} finally {
 		release();
@@ -104,4 +108,112 @@ it("aggregates active sessions, recovers GenZ notes and recompiles atomically on
 	assert.equal(hasRunningSubjectNotebookCompile(), false);
 	assert.equal(calls, 2);
 	assert.deepEqual((await get()).savedCompiled, compiled);
+});
+
+it("compiles through ChatGPT, GenZ Shop and OpenRouter with exact manual provider bindings", async (t) => {
+	const id = "sub_models";
+	const now = new Date().toISOString();
+	stores.subjectStore.save({ id, name: "Mô hình", defaultStudyMode: "balanced", instructions: "", sources: [], createdAt: now, updatedAt: now });
+	const session = stores.chatStore.createChat("Bài mẫu", undefined, undefined, id);
+	stores.chatStore.saveMessages(session.id, [
+		{ ...fauxAssistantMessage(":::notebook Ví dụ\n- Ghi chú mẫu.\n:::"), id: "note" },
+	]);
+	const genz = { provider: "genzshop", id: "genz-notebook-fixture" };
+	const router = { provider: "openrouter", id: "owner/notebook-fixture:free" };
+	const chatGPT = { provider: "chatgpt", id: "gpt-5" };
+	stores.settingsStore.writeSettings({ version: 2, genzshop: { manualModels: [genz.id] }, studyModels: {
+		balanced: { teaching: { provider: genz.provider, model: genz.id, reasoningEffort: "low" } },
+	} });
+	process.env.GENZSHOP_API_KEY = "genz-fixture";
+	process.env.OPENROUTER_API_KEY = "openrouter-fixture";
+	process.env.LH_DESKTOP_SERVER = "1";
+	process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
+	const background: boolean[] = [];
+	const stamp = { epoch: 1, authorityRevision: 1, revision: 1, accountId: "notebook-fixture" };
+	Object.defineProperty(process, "connected", { configurable: true, value: true });
+	Object.defineProperty(process, "send", { configurable: true, value: (packet: { op: string; id: string; background?: boolean }, callback?: () => void) => {
+		const isLease = packet.op === "lease";
+		if (isLease) background.push(packet.background!);
+		queueMicrotask(() => (process.emit as (event: string, value: unknown) => boolean)("message", {
+			channel: "lh:chatgpt", id: packet.id, op: packet.op, ok: true,
+			value: isLease ? { ...stamp, accessToken: "fixture-oauth" } : { ...stamp,
+				status: { available: true, pending: false, allowBackgroundUse: false, activeId: stamp.accountId,
+					accounts: [{ id: stamp.accountId, connected: true, planEnabled: true }], error: null },
+				models: [{ id: chatGPT.id, name: "ChatGPT Fixture" }] },
+		}));
+		callback?.();
+		return true;
+	} });
+	const output = "## Phần 1: Bản mẫu\n\nGhi chú mẫu.";
+	const calls: string[] = [];
+	t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+		const request = new Request(input, init);
+		const body = await request.json() as { model: string; max_tokens?: number };
+		const origin = new URL(request.url).origin;
+		const events = (frames: { type: string }[], named = false) => new Response(frames.map(frame =>
+			`${named ? `event: ${frame.type}\n` : ""}data: ${JSON.stringify(frame)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+		if (origin === GENZSHOP_PROVIDER.baseUrl) {
+			calls.push(body.model);
+			assert.equal(body.model, genz.id);
+			const frames = [
+				{ type: "message_start", message: { id: "msg_fixture", role: "assistant", type: "message", model: genz.id, content: [], usage: { input_tokens: 12, output_tokens: 0 } } },
+				{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+				{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: output } },
+				{ type: "content_block_stop", index: 0 },
+				{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 12 } },
+				{ type: "message_stop" },
+			];
+			return events(frames, true);
+		}
+		if (origin === "https://openrouter.ai") {
+			calls.push(body.model);
+			assert.equal(body.model, router.id);
+			assert.ok(body.max_tokens && body.max_tokens <= 4096);
+			const chunk = { id: "fixture", model: router.id, choices: [{ index: 0, delta: { content: output }, finish_reason: "stop" }] };
+			return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+		}
+		assert.equal(origin, "https://api.openai.com");
+		assert.equal(request.headers.get("authorization"), "Bearer fixture-oauth");
+		calls.push(body.model);
+		assert.equal(body.model, chatGPT.id);
+		const item = { type: "message", id: "msg_fixture", role: "assistant", content: [], status: "in_progress" };
+		const part = { type: "output_text", text: output, annotations: [] };
+		const done = { ...item, content: [part], status: "completed" };
+		const frames = [
+			{ type: "response.created", response: { id: "resp_fixture" } },
+			{ type: "response.output_item.added", output_index: 0, item },
+			{ type: "response.content_part.added", output_index: 0, content_index: 0, part: { ...part, text: "" } },
+			{ type: "response.output_text.delta", output_index: 0, content_index: 0, delta: output },
+			{ type: "response.output_item.done", output_index: 0, item: done },
+			{ type: "response.completed", response: { id: "resp_fixture", status: "completed", output: [done],
+				usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 } } },
+		];
+		return events(frames);
+	});
+	const post = (body: object) => POST(new Request("http://fixture/notebook/compile", { method: "POST", body: JSON.stringify(body) }),
+		{ params: Promise.resolve({ id }) });
+	assert.equal((await post({ model: router.id })).status, 400);
+	const autoChatGPT = await post({ model: chatGPT });
+	assert.equal(autoChatGPT.status, 503);
+	assert.match((await autoChatGPT.json()).error, /chưa cho phép biên soạn tự động/);
+	for (const [payload, expected] of [[{}, genz], [{ force: true, model: router }, router], [{ force: true, model: chatGPT }, chatGPT]] as const) {
+		const response = await post(payload);
+		assert.equal(response.status, 200, await response.clone().text());
+		const { compiled } = await response.json();
+		assert.equal(compiled.modelLabel, `${expected.provider}/${expected.id}`);
+		assert.equal(compiled.compiledMarkdown, output);
+	}
+	const params = { params: Promise.resolve({ id }) };
+	const update = (model: object | null) => PUT(new Request("http://fixture/notebook", { method: "PUT",
+		body: JSON.stringify({ model }) }), params);
+	const read = async () => (await GET(new Request("http://fixture/notebook"), params)).json();
+	assert.equal((await update(router)).status, 200);
+	assert.deepEqual((await read()).compilerModel, router);
+	const remembered = await post({ force: true });
+	assert.equal(remembered.status, 200, await remembered.clone().text());
+	assert.equal((await remembered.json()).compiled.modelLabel, `${router.provider}/${router.id}`);
+	assert.equal((await update(null)).status, 200);
+	assert.equal((await read()).compilerModel, undefined);
+	assert.deepEqual(calls, [genz.id, router.id, chatGPT.id, router.id]);
+	assert.deepEqual(background, [false]);
 });

@@ -108,6 +108,9 @@ test("revisiting a prerequisite for diagnosis cannot complete the current recall
 	assert.equal((await tool().execute("backtracked", check)).isError, true);
 	answerStep(record, "rules", "recall");
 	answerStep(record, "proof", "correct", "predict");
+	assert.equal(planMasteryState(record)!.completed.has("rules"), false);
+	assert.equal((await tool().execute("predicted", check)).isError, true);
+	answerStep(record, "proof", "correct");
 	assert.ok(planMasteryState(record)!.completed.has("rules"));
 	assert.equal((await tool().execute("progressed", check)).terminate, true);
 });

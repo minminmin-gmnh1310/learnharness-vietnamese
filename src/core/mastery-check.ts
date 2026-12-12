@@ -53,12 +53,13 @@ export function planMasteryState(record: PlanRecord | null | undefined) {
 					const position = stepOrder.get(step);
 					const questionType = normalizeQuizType(input.type);
 					if (position === undefined || !questionType) continue;
+					const recallPosition = answeredRecall ? stepOrder.get(answeredRecall) : undefined;
 					if (currentStep !== step) {
-						if (answeredRecall && position > (stepOrder.get(answeredRecall) ?? position)) completed.add(answeredRecall);
-						answeredRecall = undefined;
+						if (recallPosition !== undefined && position <= recallPosition) answeredRecall = undefined;
 						currentStep = step;
 					}
 					if (questionType !== "check") continue;
+					if (answeredRecall && recallPosition !== undefined && position > recallPosition) completed.add(answeredRecall);
 					answeredRecall = undefined;
 					if (quiz) {
 						const values = quiz.options.map(option => option.value?.trim() || option.label.trim());

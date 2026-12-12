@@ -1,7 +1,7 @@
 "use client";
 
 import { BookOpenIcon, CheckIcon, ChevronDownIcon, CopyIcon, DownloadIcon } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
 import { HostDialog } from "@/components/host-dialog";
 import { HostMarkdown } from "@/components/host-markdown";
@@ -61,6 +61,10 @@ export const SessionNotebook = memo(function SessionNotebook({ chatId, initialSu
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const scrollerRef = useRef<HTMLDivElement>(null);
+	const mountScroller = useCallback((node: HTMLDivElement | null) => {
+		scrollerRef.current = node;
+		if (node) node.scrollTop = node.scrollHeight;
+	}, []);
 	const controller = useOptionalInteractionLayers();
 	useEffect(() => {
 		const eventName = kbdEventForAction("toggle-session-notebook");
@@ -77,7 +81,7 @@ export const SessionNotebook = memo(function SessionNotebook({ chatId, initialSu
 	const subjects = useSubjects();
 	const assignment = useSubjectAssignments().get(chatId);
 	const subjectName = subjects.find(({ id }) => id === (assignment ? assignment.subjectId : initialSubjectId))?.name;
-	const preview = useMemo(() => open && notes.length ? compileSessionNotebookMarkdown({ sessionTitle: title, subjectName, notes, newestFirst: true }) : "",
+	const preview = useMemo(() => open && notes.length ? compileSessionNotebookMarkdown({ sessionTitle: title, subjectName, notes }) : "",
 		[open, notes, title, subjectName]);
 	const exportMarkdown = () => compileSessionNotebookMarkdown({ sessionTitle: title, subjectName, notes });
 	const { copy, copied, feedback } = useNotebookCopy();
@@ -91,8 +95,8 @@ export const SessionNotebook = memo(function SessionNotebook({ chatId, initialSu
 			<HostDialog open={open} onClose={() => { setOpen(false); return "closed"; }} aria-label="Vở ghi của phiên"
 				initialFocusRef={scrollerRef} returnFocusFallback={open ? triggerRef.current ?? undefined : undefined}
 				backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
-				frame={<section className="lh-no-drag flex max-h-[80dvh] w-[min(42rem,calc(100vw-2rem))] flex-col rounded-xl border bg-card shadow-xl" />}>
-				<div ref={scrollerRef} tabIndex={-1} className="min-h-0 flex-1 overflow-auto px-4 py-3">
+				frame={<section className="lh-no-drag flex max-h-[80dvh] w-[min(92vw,69rem)] flex-col rounded-xl border bg-card shadow-xl" />}>
+				<div ref={mountScroller} tabIndex={-1} className="min-h-0 flex-1 overflow-auto px-4 py-3">
 					{preview ? <HostMarkdown text={preview} /> : <p className="text-sm text-muted-foreground">Phiên này chưa có ghi chú nào.</p>}
 				</div>
 				<div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">

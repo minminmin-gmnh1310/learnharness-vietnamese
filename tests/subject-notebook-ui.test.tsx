@@ -26,6 +26,7 @@ for (const mode of ["fresh", "empty", "uncached", "stale"] as const) it(`Subject
 		savedCompiled: mode === "stale" ? compiled : mode === "fresh" ? { ...compiled, sourceFingerprint: "current" } : null };
 	const f = await mountPluginChrome({ activate() {} }, <SubjectNotebook subjectId="test" subjectName="Xác suất" />, {
 		fetch: async (input, init) => {
+			if (input === "/api/models") return Response.json({ models: [] });
 			if (String(input).endsWith("/compile")) {
 				assert.equal(init?.method, "POST");
 				return ++count === 1 ? pending : Response.json({ compiled: { ...compiled, sourceFingerprint: "current", compiledMarkdown: "## Phần 1: Mới" } });
@@ -110,6 +111,7 @@ it("shows a Vietnamese error for non-JSON 503 and retries on the next open", asy
 	let attempts = 0;
 	const f = await mountPluginChrome({ activate() {} }, <SubjectNotebook subjectId="test" subjectName="Xác suất" />, {
 		fetch: async input => {
+			if (input === "/api/models") return Response.json({ models: [] });
 			if (!String(input).endsWith("/compile")) {
 				return Response.json({ rawEntries, sourceFingerprint: "initial", savedCompiled: null });
 			}
@@ -152,6 +154,7 @@ it("refetches a matching notebook snapshot when notes change during compilation"
 	const freshCompiled = { ...compiled, sourceFingerprint: "after", sourceEntryCount: 2, compiledMarkdown: "## Bản biên soạn mới" };
 	const f = await mountPluginChrome({ activate() {} }, <SubjectNotebook subjectId="test" subjectName="Xác suất" />, {
 		fetch: async input => {
+			if (input === "/api/models") return Response.json({ models: [] });
 			if (String(input).endsWith("/compile")) return compileResponse;
 			return ++getCount <= 2 ? Response.json(oldSnapshot) : freshResponse;
 		},
@@ -189,4 +192,65 @@ it("refetches a matching notebook snapshot when notes change during compilation"
 		finishRefresh(Response.json({}));
 		await f.close();
 	}
+});
+
+it("shows the default model and remembers the exact compiler choice for rebuild, retry and auto-compile", async () => {
+	const path = "/api/subjects/test/notebook";
+	const model = { provider: "openrouter", id: "owner/guide:free" };
+	const background = { provider: "genzshop", id: "genz-guide" };
+	const chatGPT = { provider: "chatgpt", id: "gpt-5" };
+	let savedModel: typeof model | undefined;
+	const requests: unknown[] = [];
+	let fingerprint = "current";
+	const f = await mountPluginChrome({ activate() {} }, <SubjectNotebook key="first" subjectId="test" subjectName="Xác suất" studyMode="deep" />, {
+		fetch: async (input, init) => {
+			if (input === "/api/models") return Response.json({ models: [chatGPT, background, model], studyModels: {
+				deep: { background: { provider: background.provider, model: background.id, reasoningEffort: "low" } },
+			} });
+			if (input === path && init?.method === "PUT") {
+				savedModel = JSON.parse(String(init.body)).model ?? undefined;
+				return Response.json({ model: savedModel ?? null });
+			}
+			if (input === path) return Response.json({ rawEntries, sourceFingerprint: fingerprint,
+				compilerModel: savedModel, savedCompiled: { ...compiled, sourceFingerprint: "current" } });
+			assert.equal(input, path + "/compile");
+			requests.push(JSON.parse(String(init?.body)));
+			if (requests.length === 1) return Response.json({ error: "Model đang bận." }, { status: 503 });
+			return Response.json({ compiled: { ...compiled, sourceFingerprint: fingerprint } });
+		},
+	});
+	const button = (label: string) => {
+		const found = [...f.document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes(label));
+		assert.ok(found, label);
+		return found;
+	};
+	const select = () => [...f.document.querySelectorAll<HTMLSelectElement>('[role="dialog"] header select')];
+	const choose = async (field: HTMLSelectElement, value: string) => act(async () => {
+		const option = [...field.options].find(option => option.value === value);
+		assert.ok(option, value);
+		option.selected = true;
+		field.dispatchEvent(new window.Event("change", { bubbles: true }));
+	});
+	try {
+		await f.click(button("Vở ghi môn học"));
+		assert.equal(requests.length, 0);
+		assert.equal(select()[1]?.value, background.id);
+		assert.ok(select()[0]?.closest("section")?.classList.contains("w-[min(92vw,69rem)]"));
+		assert.ok([...select()[0]!.options].some(option => option.value === chatGPT.provider));
+		await choose(select()[0]!, model.provider);
+		assert.equal(button("Biên soạn lại").disabled, true);
+		await choose(select()[1]!, model.id);
+		await f.click(button("Biên soạn lại"));
+		assert.match(f.document.body.textContent!, /Model đang bận/);
+		await f.click(button("Thử lại"));
+		fingerprint = "new-notes";
+		await f.render(<SubjectNotebook key="second" subjectId="test" subjectName="Xác suất" studyMode="deep" />);
+		await f.click(button("Vở ghi môn học"));
+		assert.equal(select()[0]?.value, model.provider);
+		assert.equal(select()[1]?.value, model.id);
+		assert.deepEqual(requests, [{ force: true, model }, { force: true, model }, { force: false, model }]);
+		await choose(select()[0]!, "");
+		assert.equal(savedModel, undefined);
+		assert.equal(select()[1]?.value, background.id);
+	} finally { await f.close(); }
 });

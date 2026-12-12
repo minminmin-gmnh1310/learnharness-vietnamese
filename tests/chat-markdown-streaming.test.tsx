@@ -164,6 +164,11 @@ test("notebook cards stay collapsed and the session viewer copies and exports no
 			pathname,
 			prepareDom(dom) {
 				const restore = prepareTranscriptDom(dom);
+				const prototype = dom.window.HTMLElement.prototype;
+				const height = Object.getOwnPropertyDescriptor(prototype, "scrollHeight");
+				Object.defineProperty(prototype, "scrollHeight", { configurable: true, get() {
+					return this.matches('[role="dialog"][aria-label="Vở ghi của phiên"] .overflow-auto') ? 900 : 0;
+				} });
 				const create = dom.document.createElement.bind(dom.document);
 				const mock = t.mock.method(dom.document, "createElement", (name: string) => {
 					const element = create(name);
@@ -173,7 +178,12 @@ test("notebook cards stay collapsed and the session viewer copies and exports no
 					}
 					return element;
 				});
-				return () => { mock.mock.restore(); restore(); };
+				return () => {
+					mock.mock.restore();
+					if (height) Object.defineProperty(prototype, "scrollHeight", height);
+					else Reflect.deleteProperty(prototype, "scrollHeight");
+					restore();
+				};
 			},
 			fetch: async input => {
 				const url = String(input);
@@ -221,8 +231,9 @@ test("notebook cards stay collapsed and the session viewer copies and exports no
 		assert.ok(dialog);
 		const scroller = dialog.querySelector<HTMLElement>(".overflow-auto")!;
 		assert.equal(document.activeElement, scroller);
-		assert.equal(scroller.scrollTop ?? 0, 0);
-		assert.match(dialog.textContent ?? "", /Môn học: Xác suất.*?2\. Phương sai.*?1\. Kỳ vọng.*?Ghi chú đầu phiên\./s);
+		assert.equal(scroller.scrollTop, 900);
+		assert.ok(scroller.parentElement?.classList.contains("w-[min(92vw,69rem)]"));
+		assert.match(dialog.textContent ?? "", /Môn học: Xác suất.*?1\. Kỳ vọng.*?Ghi chú đầu phiên\..*?2\. Phương sai/s);
 		assert.ok(dialog.querySelector(".katex"));
 		await click(button("Copy toàn bộ", dialog));
 		assert.match(clipboard[1]!, /^# Vở ghi: Đại lượng ngẫu nhiên\n\n\*\*Môn học:\*\* Xác suất\n[\s\S]*\$x\^2\$/);
@@ -240,7 +251,7 @@ test("notebook cards stay collapsed and the session viewer copies and exports no
 		notebook.focus();
 		await click(notebook);
 		const reopened = document.querySelector<HTMLElement>('[aria-label="Vở ghi của phiên"] .overflow-auto')!;
-		assert.equal(reopened.scrollTop ?? 0, 0);
+		assert.equal(reopened.scrollTop, 900);
 		assert.equal(await key(reopened, "Escape"), true);
 		assert.equal(document.querySelector('[aria-label="Vở ghi của phiên"]'), null);
 		await new Promise(resolve => setTimeout(resolve, 10));
