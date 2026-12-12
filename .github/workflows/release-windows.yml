@@ -1,0 +1,88 @@
+name: Phát hành Elnope Harness cho Windows
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Phiên bản hoặc tag khớp package.json (để trống dùng phiên bản hiện tại)"
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: elnope-windows-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'minminmin-gmnh1310/learnharness-vietnamese' && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+      - name: Validate release version
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          if ($version -cnotmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Invalid version in package.json.' }
+          $tag = "v$version"
+          $requested = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:GITHUB_REF_NAME } else { ([string]$env:INPUT_TAG).Trim() }
+          if ($requested -and $requested -cne $tag -and !($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $requested -ceq $version)) {
+            throw "Release tag must be $tag (the version in package.json)."
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - run: npm ci
+      - run: npm run plugins:setup
+      - run: npx tsc --noEmit --incremental false
+      - run: npm run dist:win:exe
+      - name: Inspect the actual NSIS installer without running it
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/verify-windows-installer.ps1 -Installer "release/windows/Elnope-Harness-Setup-$($env:RELEASE_VERSION).exe"
+      - name: Publish verified installer to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $repo = 'minminmin-gmnh1310/learnharness-vietnamese'
+          if ($env:GITHUB_REPOSITORY -cne $repo) { throw 'Wrong release repository.' }
+          $tag = $env:RELEASE_TAG
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $refs = @(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($refs.Count) {
+            $tagCommit = ($refs[-1] -split '\s+')[0]
+            if ($tagCommit -cne $commit) { throw "The tag $tag points to a different commit." }
+          }
+          $directory = 'release/windows'
+          $exe = Join-Path $directory "Elnope-Harness-Setup-$($env:RELEASE_VERSION).exe"
+          $checksum = Join-Path $directory 'SHA256SUMS.txt'
+          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath $checksum -Raw).TrimEnd() -cne "$actual  $([IO.Path]::GetFileName($exe))") {
+            throw 'Installer SHA-256 does not match.'
+          }
+          $assets = @($exe, $checksum, "$exe.blockmap", (Join-Path $directory 'latest.yml'))
+          $flags = @('--repo', $repo, '--target', $commit, '--title', "Elnope Harness $tag", '--generate-notes')
+          if ($refs.Count) { $flags += '--verify-tag' }
+          if ($env:RELEASE_VERSION.Contains('-')) { $flags += '--prerelease' }
+          gh release create $tag @assets @flags
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

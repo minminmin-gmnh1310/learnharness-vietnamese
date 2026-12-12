@@ -1,0 +1,9 @@
+extends: "./electron-builder.yml"
+directories:
+  output: release/windows
+win:
+  artifactName: "Elnope-Harness-Setup-${version}.${ext}"
+  publish:
+    - provider: github
+      owner: minminmin-gmnh1310
+      repo: learnharness-vietnamese

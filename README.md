@@ -1,3 +1,9 @@
+## Tải Elnope Harness cho Windows
+
+Mở [GitHub Releases](https://github.com/minminmin-gmnh1310/learnharness-vietnamese/releases/latest), tìm mục **Assets**, tải `Elnope-Harness-Setup-<version>.exe` cho Windows x64 và mở tệp để cài đặt.
+
+Bản cá nhân chưa ký số có thể hiện cảnh báo SmartScreen. Sau khi tải từ đúng trang trên và đối chiếu với `SHA256SUMS.txt`, chọn **More info → Run anyway** nếu bạn tin cậy bản tải xuống.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lh_banner_dark.png">

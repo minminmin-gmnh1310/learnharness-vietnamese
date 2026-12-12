@@ -21,6 +21,7 @@ env:
 jobs:
   quality:
     name: Release gates
+    if: github.repository == 'amosblomqvist/learnharness'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
