@@ -117,6 +117,28 @@ it("starts a Subject Graph sync, announces progress and warms both snapshots", a
 	} finally { await f.close(); }
 });
 
+it("Subject Graph sync shows a Vietnamese error for non-JSON gateways and empty responses", async () => {
+	const replies = [new Response("<html>Service Unavailable</html>", { status: 503 }), new Response(null, { status: 204 }),
+		Response.json({ error: "Chưa có model phù hợp." }, { status: 503 })];
+	const f = await mountPluginChrome({ activate() {} }, <SubjectWorkspace subject={math} onClose={() => {}} onStart={() => {}} />, {
+		fetch: async (input, init) => {
+			if (input === "/api/subjects/sub_math/notebook") return Response.json({ rawEntries: [], sourceFingerprint: "empty" });
+			assert.equal(input, "/api/subjects/sub_math/sync-graph");
+			assert.equal(init?.method, "POST");
+			return replies.shift()!;
+		},
+	});
+	try {
+		const button = [...f.document.querySelectorAll("button")].find(({ textContent }) => textContent === "Trích xuất & nối Graph")!;
+		for (const message of ["Không đồng bộ được Graph. Hãy thử lại.", "Không đồng bộ được Graph. Hãy thử lại.", "Chưa có model phù hợp."]) {
+			await f.click(button);
+			assert.equal(button.disabled, false);
+			assert.equal(f.document.querySelector('[role="alert"]')?.textContent, message);
+		}
+		assert.equal(replies.length, 0);
+	} finally { await f.close(); }
+});
+
 async function choose(select: HTMLSelectElement, value: string) {
 	await act(async () => {
 		const option = Array.from(select.options).find((option) => option.value === value);

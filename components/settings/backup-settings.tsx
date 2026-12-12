@@ -19,9 +19,11 @@ const GENERIC_ERROR = "Không thể hoàn tất thao tác sao lưu. Hãy thử l
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
 	const response = await fetch(url, { ...init, cache: "no-store" });
-	const body = await response.json();
-	if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : GENERIC_ERROR);
-	return body as T;
+	const data = await response.json().catch(() => null);
+	if (!response.ok || !data || typeof data !== "object" || Array.isArray(data)) {
+		throw new Error(typeof data?.error === "string" && data.error.trim() ? data.error : GENERIC_ERROR);
+	}
+	return data as T;
 }
 
 function displayDate(iso: string) {

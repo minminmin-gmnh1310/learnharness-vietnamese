@@ -80,3 +80,26 @@ test("configures backup through the folder picker and confirms one-click and upl
 		assert.deepEqual(restored[1]?.headers, { "Content-Type": "application/zip" });
 	} finally { await fixture.close(); }
 });
+
+test("backup actions give a Vietnamese error on non-JSON 5xx and empty responses", async () => {
+	const config = { ...BACKUP_DEFAULTS, directory: "D:\\Backups" };
+	const replies = [new Response("<html>Bad Gateway</html>", { status: 502 }), new Response(null, { status: 204 })];
+	const fixture = await mountPluginChrome({ activate() {} }, <BackupSettings initial={config} />, {
+		fetch: async input => {
+			if (input === "/api/backup/status") {
+				return Response.json({ settings: config, snapshots: [], directoryAvailable: true, running: false });
+			}
+			assert.equal(input, "/api/backup/run");
+			return replies.shift()!;
+		},
+	});
+	try {
+		const button = [...fixture.document.querySelectorAll("button")].find(({ textContent }) => textContent === "Sao lưu ngay")!;
+		for (const remaining of [1, 0]) {
+			await fixture.click(button);
+			assert.equal(replies.length, remaining);
+			assert.equal(button.disabled, false);
+			assert.equal(fixture.document.querySelector('[role="alert"]')?.textContent, "Không thể hoàn tất thao tác sao lưu. Hãy thử lại.");
+		}
+	} finally { await fixture.close(); }
+});

@@ -3,6 +3,13 @@ import { runSubagent } from "../agent/subagents/pi-run.ts";
 import { userFacingTextOf } from "../core/native-messages.ts";
 import { stores } from "./stores.ts";
 
+const globals = globalThis as typeof globalThis & { __lhAutoTitleRuns?: Set<string> };
+const running = globals.__lhAutoTitleRuns ??= new Set();
+
+export function hasRunningAutoTitle(): boolean {
+	return running.size > 0;
+}
+
 export function sanitizeAutoTitle(raw: string): string | null {
 	const line = raw.trim().split(/\r?\n/).find((part) => /[\p{L}\p{N}]/u.test(part)) ?? "";
 	const cleaned = line.replace(/^[\s#"'`“”‘’*_>•-]+|[\s"'“”‘’*_:.!`]+$/g, "")
@@ -28,7 +35,9 @@ export async function autoTitleSession(
 		return result.text;
 	},
 ): Promise<void> {
+	let claimed = false;
 	try {
+		if (running.has(chatId)) return;
 		const chat = stores.chatStore.getChat(chatId);
 		if (chat?.titleSource !== "pending") return;
 		const opening = chat.messages.findIndex((message) => message.role === "user");
@@ -41,6 +50,8 @@ export async function autoTitleSession(
 		const engine = resolveEngine();
 		if (!engine || engine.model.provider === "chatgpt") return;
 		if (!stores.chatStore.claimAutoTitle(chatId)) return;
+		claimed = true;
+		running.add(chatId);
 		const answer = userFacingTextOf(reply.content).join("\n").slice(0, 1000);
 		const signal = AbortSignal.timeout(10_000);
 		const boundedEngine: PiEngine = { ...engine, level: "off",
@@ -51,5 +62,7 @@ export async function autoTitleSession(
 		if (title) stores.chatStore.saveAutoTitle(chatId, title);
 	} catch {
 		// The deterministic opening title already exists.
+	} finally {
+		if (claimed) running.delete(chatId);
 	}
 }

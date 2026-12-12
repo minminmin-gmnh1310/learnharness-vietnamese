@@ -4,6 +4,7 @@ import { gradeQuizBatch, normalizeQuizText, parseQuizBatch, QUIZ_BATCH_TOOL, typ
 import type { QuestionAnswerData } from "./question-core.ts";
 import { coerceCorrectAnswer, normalizeQuizType } from "./question-core.ts";
 import { parseExplainInput, parseQuizInput } from "./tool-parts.ts";
+import { topoFor } from "./plan-tree.ts";
 
 export const MAX_REMEDIATION_ROUNDS = 2;
 
@@ -14,8 +15,9 @@ export function masteryQuestionRange(studyMode: StudyMode): readonly [number, nu
 type PlanRecord = Pick<ChatRecord, "messages" | "tree" | "kind">;
 
 export function planMasteryState(record: PlanRecord | null | undefined) {
-	const nodes = record?.tree?.nodes;
-	if (!record || record.kind === "practice" || !nodes || nodes.length < 2) return;
+	const tree = record?.tree;
+	if (!record || record.kind === "practice" || !tree || tree.nodes.length < 2) return;
+	const { nodes } = tree;
 	const planIndex = record.messages.findLastIndex((message) => message.role === "toolResult"
 		&& message.toolName === "plan_init" && !message.isError
 		&& (message.details as { ok?: unknown } | undefined)?.ok === true);
@@ -23,7 +25,7 @@ export function planMasteryState(record: PlanRecord | null | undefined) {
 
 	const attempts = new Map<string, QuizBatch>();
 	const usedQuestions = new Set<string>();
-	const stepIds = new Set(nodes.map(({ id }) => id));
+	const stepOrder = new Map(topoFor(nodes, tree.edges).order.map(({ id }, index) => [id, index]));
 	const completed = new Set<string>();
 	const checks = new Map<string, { step: string; correctValues?: string[] }>();
 	let currentStep: string | undefined;
@@ -47,14 +49,16 @@ export function planMasteryState(record: PlanRecord | null | undefined) {
 					const step = call.arguments?.nodeId;
 					const quiz = call.name === "quiz" ? parseQuizInput(call.arguments) : undefined;
 					const input = quiz ?? (call.name === "explain" ? parseExplainInput(call.arguments) : undefined);
-					if (typeof step !== "string" || !stepIds.has(step) || call.argumentsError ||
-						message.stopReason === "length" || !input) continue;
+					if (typeof step !== "string" || call.argumentsError || message.stopReason === "length" || !input) continue;
+					const position = stepOrder.get(step);
+					const questionType = normalizeQuizType(input.type);
+					if (position === undefined || !questionType) continue;
 					if (currentStep !== step) {
-						if (answeredRecall) completed.add(answeredRecall);
+						if (answeredRecall && position > (stepOrder.get(answeredRecall) ?? position)) completed.add(answeredRecall);
 						answeredRecall = undefined;
 						currentStep = step;
 					}
-					if (normalizeQuizType(input.type) !== "check") continue;
+					if (questionType !== "check") continue;
 					answeredRecall = undefined;
 					if (quiz) {
 						const values = quiz.options.map(option => option.value?.trim() || option.label.trim());

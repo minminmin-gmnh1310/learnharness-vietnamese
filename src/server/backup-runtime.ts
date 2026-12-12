@@ -4,6 +4,7 @@ import { hasRunningJobs } from "../agent/subagents/aborts.ts";
 import { hasRunningExtraction } from "../agent/subagents/extraction.ts";
 import { emit } from "../core/events.ts";
 import { readSettings, writeSettings } from "../store/settings.ts";
+import { hasRunningAutoTitle } from "./auto-title.ts";
 import { createBackupService } from "./backup.ts";
 import { hasRunningCompaction } from "./compaction.ts";
 import { hasRunningMistakeScan } from "./mistakes.ts";
@@ -23,7 +24,8 @@ export const backups = globals.__elnopeBackup ??= createBackupService({
 	readSettings,
 	writeSettings,
 	busy: () => hasRunningTurns() || hasRunningJobs() || hasRunningExtraction() || hasRunningCompaction() ||
-		hasRunningMistakeScan() || hasRunningSubjectSync() || hasRunningSubjectNotebookCompile() || sideChats.hasRunningWork(),
+		hasRunningMistakeScan() || hasRunningSubjectSync() || hasRunningSubjectNotebookCompile() ||
+		hasRunningAutoTitle() || sideChats.hasRunningWork(),
 	onRestore: () => {
 		emit("chats-changed", {});
 		emit("sources-changed", {});

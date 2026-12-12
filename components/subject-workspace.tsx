@@ -80,8 +80,10 @@ export function SubjectWorkspace({ subject, onClose, onStart }: {
 		setSyncSummary(undefined);
 		try {
 			const response = await fetch(`/api/subjects/${encodeURIComponent(subject.id)}/sync-graph`, { method: "POST" });
-			const data = await response.json() as { summary?: SubjectGraphSyncSummary; error?: string };
-			if (!response.ok || !data.summary) throw new Error(data.error || "Không đồng bộ được Graph. Hãy thử lại.");
+			const data = await response.json().catch(() => null) as { summary?: SubjectGraphSyncSummary; error?: string } | null;
+			if (!response.ok || !data?.summary) {
+				throw new Error(typeof data?.error === "string" && data.error.trim() ? data.error : "Không đồng bộ được Graph. Hãy thử lại.");
+			}
 			await refreshGraphSnapshots();
 			setSyncSummary(data.summary);
 		} catch (failure) {

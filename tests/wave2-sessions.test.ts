@@ -10,7 +10,8 @@ after(() => temp.remove());
 process.env.LH_DATA_DIR = path.join(temp.path, "data");
 process.env.LH_AUTH_FILE = path.join(temp.path, "auth.json");
 const { stores } = await import("../src/server/stores.ts");
-const { autoTitleSession, sanitizeAutoTitle } = await import("../src/server/auto-title.ts");
+const { autoTitleSession, hasRunningAutoTitle, sanitizeAutoTitle } = await import("../src/server/auto-title.ts");
+const { backups } = await import("../src/server/backup-runtime.ts");
 const { POST } = await import("../app/api/chats/route.ts");
 const { saveSubject } = await import("../src/server/subjects.ts");
 const { newUserMessage } = await import("../src/core/native-messages.ts");
@@ -102,4 +103,31 @@ test("auto-title waits to claim until a non-ChatGPT engine is available", async 
 	assert.equal(generate.mock.callCount(), 1);
 	assert.equal(stores.chatStore.getChat(id)?.titleSource, "auto");
 	assert.equal(stores.chatStore.getChat(id)?.title, "Phân loại bằng Bayes");
+	assert.equal(hasRunningAutoTitle(), false);
+});
+
+test("restore stays busy during auto-title generation, even after a duplicate settlement", async () => {
+	const id = await ordinary();
+	const { promise: generating, resolve: started } = Promise.withResolvers<void>();
+	const { promise: gate, resolve: finish } = Promise.withResolvers<void>();
+	const pending = autoTitleSession(id, () => engine, async () => {
+		started();
+		await gate;
+		throw new Error("Provider went offline");
+	});
+	await generating;
+	try {
+		assert.ok(hasRunningAutoTitle());
+		const duplicate = async () => { duplicateCalls++; return "Tiêu đề trùng"; };
+		let duplicateCalls = 0;
+		await autoTitleSession(id, () => engine, duplicate);
+		assert.equal(duplicateCalls, 0);
+		assert.ok(hasRunningAutoTitle());
+		await assert.rejects(backups.restore(Buffer.alloc(0)), { status: 409 });
+	} finally {
+		finish();
+		await pending;
+	}
+	assert.equal(hasRunningAutoTitle(), false);
+	await assert.rejects(backups.restore(Buffer.alloc(0)), /Tệp ZIP không phải bản sao lưu Elnope/);
 });

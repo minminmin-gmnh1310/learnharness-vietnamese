@@ -93,6 +93,25 @@ test("mastery waits for saved checks on the current plan, including final free-r
 	assert.equal((await tool().execute("new-plan", confirmed)).isError, true);
 });
 
+test("revisiting a prerequisite for diagnosis cannot complete the current recall step", async () => {
+	const record = lesson(false);
+	// Mermaid allows declarations out of dependency order.
+	record.tree = { ...tree, nodes: [...tree.nodes].reverse() };
+	answerStep(record, "roots", "correct");
+	answerStep(record, "rules", "recall");
+	answerStep(record, "roots", "correct");
+	assert.deepEqual([...planMasteryState(record)!.completed], ["roots"]);
+	const check = batch("check", [["roots", "rules", "proof", "transfer"]], 5, "Tổng kết");
+	const tool = () => quizBatchTool(undefined, { getChat: () => record, studyMode: "fast" });
+	answerStep(record, "proof", "correct");
+	answerStep(record, "transfer", "correct");
+	assert.equal((await tool().execute("backtracked", check)).isError, true);
+	answerStep(record, "rules", "recall");
+	answerStep(record, "proof", "correct", "predict");
+	assert.ok(planMasteryState(record)!.completed.has("rules"));
+	assert.equal((await tool().execute("progressed", check)).terminate, true);
+});
+
 test("teaching prompts and real quiz tool agree on mode counts, interleaved step coverage and bypasses", async () => {
 	const record = lesson();
 	const steps = [["roots", "rules"], ["proof"], ["transfer"]];
