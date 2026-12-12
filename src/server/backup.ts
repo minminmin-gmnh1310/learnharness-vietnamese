@@ -293,5 +293,5 @@ export function createBackupService(deps: BackupDeps) {
 		});
 	}
 
-	return { configure, status, run, checkSchedule, restore };
+	return { configure, status, run, checkSchedule, restore, isRunning: () => running };
 }

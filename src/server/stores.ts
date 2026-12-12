@@ -6,7 +6,7 @@
  * file (and the adapter implementations in src/store/).
  */
 
-import { chatStore } from "../store/chats.ts";
+import { chatStore, readStudyNodeIds } from "../store/chats.ts";
 import { subjectStore } from "../store/subjects.ts";
 import { mistakeStore } from "../store/mistakes.ts";
 import { graphStore } from "../store/graph.ts";
@@ -24,7 +24,7 @@ export const stores = {
 	chatStore,
 	subjectStore,
 	mistakeStore,
-	graphStore,
+	graphStore: { ...graphStore, readStudyNodeIds },
 	sourceOrganizationStore,
 	jobStore,
 	settingsStore,

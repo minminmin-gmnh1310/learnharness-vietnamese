@@ -93,7 +93,6 @@ export function SubjectWorkspace({ subject, onClose, onStart }: {
 			setSyncing(false);
 		}
 	};
-	const skippedFiles = syncSummary?.skippedFiles.filter(({ reason }) => reason !== "unchanged") ?? [];
 
 	return (
 		<HostDialog open onClose={() => {
@@ -120,22 +119,20 @@ export function SubjectWorkspace({ subject, onClose, onStart }: {
 					{subject && (
 						<div className="grid gap-1.5 border-b pb-2">
 							<div className="flex flex-wrap items-center gap-2">
-								<Button type="button" size="sm" variant="outline" disabled={busy || syncing || sourcesChanged} onClick={() => void syncGraph()}>
-									<WaypointsIcon aria-hidden />Trích xuất &amp; nối Graph
+								<Button type="button" size="sm" variant="outline" disabled={busy || syncing} onClick={() => void syncGraph()}>
+									<WaypointsIcon aria-hidden />Trích xuất phiên học
 								</Button>
 								<SubjectNotebook key={subject.id} subjectId={subject.id} subjectName={subject.name} studyMode={subject.defaultStudyMode} onOpenSource={onClose} />
 								<Button type="button" variant="outline" disabled={busy} onClick={() => { onClose(); onStart(subject.id); }}>Bắt đầu chat mới trong môn này</Button>
 							</div>
-							{sourcesChanged && <p className="text-xs text-muted-foreground">Lưu thay đổi tài liệu trước khi đồng bộ.</p>}
-							{syncing && <p role="status" className="text-xs text-muted-foreground">Đang trích xuất và nối Graph môn học...</p>}
+							{syncing && <p role="status" className="text-xs text-muted-foreground">Đang trích xuất Graph từ các phiên học...</p>}
 							{syncError && <p role="alert" className="text-xs text-destructive">{syncError}</p>}
 							{syncSummary && <p role="status" className="text-xs text-muted-foreground">
-								{syncSummary.extractedSessions} phiên, {syncSummary.importedSources} tệp · {syncSummary.addedNodes} nút mới, {syncSummary.addedChains} liên kết mới, {syncSummary.mergedDuplicates} nút trùng đã gộp.
+								{syncSummary.extractedSessions} phiên · {syncSummary.addedNodes} nút mới, {syncSummary.addedChains} liên kết mới, {syncSummary.mergedDuplicates} nút trùng đã gộp.
 							</p>}
-							{syncSummary && (skippedFiles.length > 0 || syncSummary.issues.length > 0) && <details className="text-xs text-muted-foreground">
-								<summary>{skippedFiles.length} tệp bỏ qua · {syncSummary.issues.length} mục cần kiểm tra</summary>
+							{syncSummary && syncSummary.issues.length > 0 && <details className="text-xs text-muted-foreground">
+								<summary>{syncSummary.issues.length} mục cần kiểm tra</summary>
 								<ul className="mt-1 space-y-1 break-words">
-									{skippedFiles.map(({ path, error }) => <li key={path}>{path} · {error}</li>)}
 									{syncSummary.issues.map(({ sessionId, error }, index) => <li key={index}>{sessionId && `${sessionId} · `}{error}</li>)}
 								</ul>
 							</details>}

@@ -49,7 +49,7 @@
  * the composition root (src/server/stores.ts) wires the fs adapters in.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { CoverageEntry,
 } from "./contracts/graph.ts";
 import type {
@@ -473,6 +473,32 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 	return { nodes: [...byId.values()], chains };
 }
 
+/** Imported-file anchors are explicitly recorded as (source ID, empty message ID).
+ * Preserve ambiguous provenance and every endpoint of a study-backed assertion. */
+export function studyGraph(store: Pick<GraphStore, "readNodes" | "readChains" | "readSources" | "readStudyNodeIds">, sources: readonly NotesSource[] = store.readSources()) {
+	const graph = getGraph(store);
+	const files = new Set(sources.map(({ id }) => id));
+	const fileOnly = (points: GraphNode["provenance"]) => points.length > 0 && points.every(point => files.has(point.chatId) && point.messageId === "");
+	const candidates = graph.nodes.filter(node => fileOnly(node.provenance));
+	if (candidates.length === 0) return { graph, excluded: new Set<string>() };
+	const sessionIds = store.readStudyNodeIds?.();
+	if (sessionIds === null) return { graph, excluded: new Set<string>() };
+	const protectedIds = new Set(sessionIds);
+	for (const chain of graph.chains) {
+		if (fileOnly(chain.provenance)) continue;
+		for (const id of [...chain.premises, chain.conclusion]) protectedIds.add(id);
+	}
+	const excluded = new Set(candidates.filter(node => !protectedIds.has(node.id)).map(({ id }) => id));
+	return { excluded, graph: {
+		nodes: graph.nodes.filter(({ id }) => !excluded.has(id)),
+		chains: graph.chains.filter(({ conclusion, premises }) => !excluded.has(conclusion) && !premises.some(id => excluded.has(id))),
+	} };
+}
+
+export function documentCleanupPreview(ids: ReadonlySet<string>) {
+	return { count: ids.size, revision: createHash("sha256").update(JSON.stringify([...ids].sort())).digest("hex") };
+}
+
 /** The DERIVED view — what the canvas renders. A SINGLE-premise chain
  *  collapses to ONE direct arrow premise → conclusion (no imp node:
  *  a chain is always N-in/1-out, so one premise is the degenerate
@@ -546,7 +572,7 @@ export function graphSnapshot(
 	notesSources?: readonly NotesSource[],
 	subjects?: GraphSubjectResolver,
 ): GraphSnapshot {
-	const graph = getGraph(deps.graphStore);
+	const { graph, excluded } = studyGraph(deps.graphStore, notesSources);
 	// The canvas-facing lossy image: propositions + derived implication
 	// nodes, untyped arrows. `chains` (the stored truth) ride along for
 	// the chain table — it reads the truth, never the derived fan-out,
@@ -618,7 +644,7 @@ export function graphSnapshot(
 		clusters: grouping.communities,
 		logicalEdges: view.logicalEdges,
 		impLinks: view.impLinks,
-	})) : layout.positions;
+	})) : Object.fromEntries(nodes.flatMap(({ id }) => layout.positions[id] ? [[id, layout.positions[id]]] : []));
 
 	return {
 		nodes: nodes.map(withSubjects),
@@ -631,6 +657,7 @@ export function graphSnapshot(
 		fileSources,
 		nodeSessions,
 		clusters,
+		...(excluded.size > 0 ? { documentCleanup: documentCleanupPreview(excluded) } : {}),
 		...(Object.keys(positions).length > 0 ? { positions } : {}),
 	};
 }
@@ -666,7 +693,7 @@ export interface GraphSessionEntry {
  *  first (undatable records sink, in stable id order). */
 export function graphSessionIndex(deps: GraphDeps): GraphSessionEntry[] {
 	const counts = new Map<string, number>();
-	const born = getGraph(deps.graphStore);
+	const { graph: born } = studyGraph(deps.graphStore);
 	for (const cluster of birthSessionPartition(born.nodes)) {
 		counts.set(cluster.id, cluster.members.length);
 	}
@@ -715,7 +742,7 @@ export interface GraphSessionProposition {
 /** The propositions BORN in one session — what that session first
  *  articulated. Members sorted by node id — deterministic. */
 export function graphSessionPropositions(deps: GraphDeps, sessionId: string): GraphSessionProposition[] {
-	const born = getGraph(deps.graphStore).nodes.filter((node) => birthSessionOf(node) === sessionId);
+	const born = studyGraph(deps.graphStore).graph.nodes.filter((node) => birthSessionOf(node) === sessionId);
 	return born
 		.map((node) => ({ nodeId: node.id, name: node.name }))
 		.sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));

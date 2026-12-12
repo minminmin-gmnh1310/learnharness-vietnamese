@@ -1,5 +1,5 @@
 import type { Subject } from "../core/contracts/subject.ts";
-import { getGraph } from "../core/graph.ts";
+import { studyGraph } from "../core/graph.ts";
 import { scopeSubjectGraph } from "../core/subject-graph.ts";
 import type { ChatStore, GraphStore, MistakeStore } from "../core/ports.ts";
 import { subjectSourceIndex } from "./subject-graph-sources.ts";
@@ -39,13 +39,14 @@ export function buildSubjectMemory(deps: SubjectMemoryStores, chatId: string, su
 		const activeIds = new Set(active.map(({ id }) => id));
 		const others = active.filter(({ id }) => id !== chatId);
 		const sources = new Set(others.map(({ id }) => id));
-		for (const [id, owners] of subjectSourceIndex([subject], deps.graphStore.readSources()).byId) {
+		const files = deps.graphStore.readSources();
+		for (const [id, owners] of subjectSourceIndex([subject], files).byId) {
 			if (owners.has(subject.id)) sources.add(id);
 		}
-		const graph = scopeSubjectGraph(getGraph(deps.graphStore), sources);
+		const graph = scopeSubjectGraph(studyGraph(deps.graphStore, files).graph, sources);
 		const concepts = [...graph.nodes].reverse().map(({ name, statement, provenance }) =>
 			JSON.stringify([excerpt(name, 52), excerpt(statement, 104),
-				provenance.some(({ chatId: from }) => activeIds.has(from) && from !== chatId) ? "phiên học" : "tài liệu hoặc chuỗi liên quan"]));
+				provenance.some(({ chatId: from }) => activeIds.has(from) && from !== chatId) ? "phiên học" : "kiến thức liên quan"]));
 		const sessions = others.slice(0, 4).map(({ id, title }) => {
 			const note = deps.chatStore.getChatNotebookNotes(id).at(-1)?.note;
 			return JSON.stringify([excerpt(title, 54), ...(note ? [excerpt(note.title, 41), excerpt(note.markdown, 60)] : [])]);

@@ -3,7 +3,8 @@ import { LEDGER_FILES, POSITIONS_FILE } from "../../config.ts";
 import type { GraphSnapshot } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
-import { graphSnapshot } from "../core/graph.ts";
+import { documentCleanupPreview, graphSnapshot, studyGraph } from "../core/graph.ts";
+import { emit } from "../core/events.ts";
 import {
 	deleteNodeTraces,
 	type NodeDeletionStats,
@@ -12,6 +13,7 @@ import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { callCost } from "./pricing.ts";
 import { graphSubjectResolver } from "./subject-graph-sources.ts";
+import { backupBusy, backups } from "./backup-runtime.ts";
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
@@ -24,6 +26,33 @@ export function graphView(): GraphSnapshot {
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
 	const files = stores.graphStore.readSources();
 	return graphSnapshot(stores, names, (id) => stores.chatStore.getChatSourceMetadata(id)?.title, files, graphSubjectResolver(files));
+}
+
+export function cleanupDocumentOnlyGraph(revision: string) {
+	if (backups.isRunning() || backupBusy()) return { ok: false as const, error: "Đang có tác vụ ghi dữ liệu. Hãy thử lại khi tác vụ kết thúc." };
+	const store = stores.graphStore;
+	const { excluded } = studyGraph(store);
+	if (documentCleanupPreview(excluded).revision !== revision) {
+		return { ok: false as const, error: "Graph đã thay đổi. Hãy xem lại số mục trước khi xác nhận." };
+	}
+	if (excluded.size > 0) {
+		const chains = store.readChains();
+		const deadChains = new Set<string>();
+		const kept = chains.filter(chain => {
+			if (!excluded.has(chain.conclusion) && !chain.premises.some(id => excluded.has(id))) return true;
+			deadChains.add(chain.id);
+			return false;
+		});
+		// Cut incoming references first. Each ledger replacement is atomic, and
+		// an interrupted operation can safely resume against the same node set.
+		if (kept.length !== chains.length) store.rewriteLedgers({ chains: kept });
+		const positions = store.readPositions();
+		const keptPositions = Object.fromEntries(Object.entries(positions).filter(([id]) => !excluded.has(id) && !deadChains.has(id)));
+		if (Object.keys(positions).length !== Object.keys(keptPositions).length) store.writePositions(keptPositions);
+		store.rewriteLedgers({ nodes: store.readNodes().filter(({ id }) => !excluded.has(id)) });
+		emit("sources-changed", {});
+	}
+	return { ok: true as const, removed: excluded.size };
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

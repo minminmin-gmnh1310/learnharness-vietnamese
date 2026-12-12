@@ -16,7 +16,7 @@ import type { ChatStore } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TrashedChatSummary, TurnUsage } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
-import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
+import { activeProblemOf, danglingQuestionOf, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import { sessionNotebookOccurrences, type SessionNotebookOccurrence } from "../core/notebook-notes.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
@@ -28,10 +28,11 @@ const metadataCache = createFileCache<{
 	summary: ChatSummary | null;
 	extractions: ExtractionRunUsage[] | undefined;
 	notebookNotes: SessionNotebookOccurrence[];
+	studyNodeIds: string[] | null;
 } | null>();
 
 const trashDir = path.join(/* turbopackIgnore: true */ PATHS.data, "trash", "chats");
-const trashCache = createFileCache<TrashedChatSummary | null>();
+const trashCache = createFileCache<{ summary: TrashedChatSummary; studyNodeIds: string[] | null } | null>();
 
 function trashFiles() {
 	try {
@@ -45,14 +46,57 @@ function trashFiles() {
 	}
 }
 
-function listTrash(): TrashedChatSummary[] {
-	return trashFiles().sort((a, b) => b.at - a.at).flatMap(({ id, at, file }) => {
-		const entry = trashCache.read(file, () => {
-			const record = readChat(id, file);
-			return record && { id, title: record.title, subjectId: record.subjectId ?? null, deletedAt: new Date(at).toISOString() };
-		});
-		return entry ? [{ ...entry }] : [];
+function trashMetadata({ id, at, file }: ReturnType<typeof trashFiles>[number]) {
+	return trashCache.read(file, () => {
+		const record = readChat(id, file);
+		return record && { summary: { id, title: record.title, subjectId: record.subjectId ?? null, deletedAt: new Date(at).toISOString() },
+			studyNodeIds: studyTargets(record.messages) };
 	});
+}
+
+function listTrash(): TrashedChatSummary[] {
+	return trashFiles().sort((a, b) => b.at - a.at).flatMap(file => {
+		const entry = trashMetadata(file);
+		return entry ? [{ ...entry.summary }] : [];
+	});
+}
+
+function studyTargets(messages: readonly LhMessage[]): string[] | null {
+	if (!Array.isArray(messages)) return null;
+	const ids = new Set<string>();
+	for (const message of messages) {
+		if (!message || typeof message !== "object") return null;
+		if (message.role === "custom" && message.customType === "graph-context") {
+			const picks = (message.details as { propositions?: { id?: unknown }[] } | undefined)?.propositions;
+			if (Array.isArray(picks)) for (const pick of picks) if (typeof pick?.id === "string") ids.add(pick.id);
+		} else if (message.role === "assistant") {
+			if (!Array.isArray(message.content)) return null;
+			for (const block of message.content) {
+				if (block.type !== "toolCall" || block.name !== PRACTICE_PROBLEM_TOOL || !Array.isArray(block.arguments?.target)) continue;
+				for (const id of block.arguments.target) if (typeof id === "string") ids.add(id);
+			}
+		}
+	}
+	return [...ids];
+}
+
+export function readStudyNodeIds(): ReadonlySet<string> | null {
+	try {
+		const active = fs.existsSync(PATHS.chats) ? fs.readdirSync(/* turbopackIgnore: true */ PATHS.chats, { withFileTypes: true }) : [];
+		const ids = new Set<string>();
+		for (const entry of active) {
+			if (!entry.isFile() || !/^[A-Za-z0-9_-]+\.json$/.test(entry.name)) continue;
+			const meta = chatMetadata(entry.name.slice(0, -5));
+			if (!meta?.studyNodeIds) return null;
+			for (const id of meta.studyNodeIds) ids.add(id);
+		}
+		for (const entry of trashFiles()) {
+			const meta = trashMetadata(entry);
+			if (!meta?.studyNodeIds) return null;
+			for (const id of meta.studyNodeIds) ids.add(id);
+		}
+		return ids;
+	} catch { return null; }
 }
 
 function trashChat(id: string, at = Date.now()): boolean {
@@ -197,7 +241,7 @@ function chatMetadata(id: string) {
 			try { notebookNotes = [...sessionNotebookOccurrences(messages)]; }
 			catch (error) { console.error(`[chat ${id}] notebook projection failed:`, error); }
 		}
-		return { title: record.title, subjectId: record.subjectId ?? null, summary: entry, extractions, notebookNotes };
+		return { title: record.title, subjectId: record.subjectId ?? null, summary: entry, extractions, notebookNotes, studyNodeIds: studyTargets(messages) };
 	});
 }
 

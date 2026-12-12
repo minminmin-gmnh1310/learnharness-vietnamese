@@ -28,7 +28,7 @@ import type {
 	ExtractionStageUsage,
 	SessionFindings,
 } from "../../core/contracts.ts";
-import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
+import { getGraph, studyGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
 import type { GraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
@@ -383,7 +383,7 @@ export const SESSION_MESSAGE_ID_RULE =
 
 export const SESSION_PREAMBLE =
 	"You are the extraction stage of a learning application. You read one stretch of a source — a teaching " +
-	"session, rendered as the teacher's prose in reading order — and report what it teaches as findings " +
+	"session, rendered as learner-facing teaching, answered questions, practice feedback and session notes — and report what the learner actually studied as findings " +
 	"for the learner's global knowledge graph, building on everything already extracted from this source.";
 
 export const NOTES_PREAMBLE =
@@ -429,12 +429,8 @@ function composeExtractionInstructions(preamble: string, goal: string, selection
 // shared contracts: notes need not be a complete, argument-driven lesson.
 export const EXTRACTOR_INSTRUCTIONS = `${composeExtractionInstructions(
 	SESSION_PREAMBLE,
-	`THE GOAL: uncover the source's CORE IDEAS and show how everything derives from the foundations. The
-source teaches by arguing — ideas worked out from other ideas, down to a foundation the rest stands on.
-Your deliverable is twofold: the core ideas themselves, and the chains of reasoning that derive them.`,
-	`Extract the load-bearing ideas of the subject — what a reference on it would teach — not the full run
-of the discourse. An idea earns its place only when the source's arguments run through it — examples,
-notation glosses, and restatements that no argument needs are not core ideas.`,
+	`THE GOAL: report propositions that were taught, discussed, answered, practiced, corrected, or deliberately recorded in session notes. Submit reasoning chains only for relationships explained or worked through in the session.`,
+	`Require evidence from a labeled study passage in this batch. Skip tables of contents, outlines, future topics, suggested reading, and document excerpts merely located, skimmed or copied into a roadmap. Seeing a term or a document heading, even in a teacher message, is not evidence it was studied. Treat learner answers as attempts; only assert the true correction when the session supports it. Leave findings empty when there is no study evidence.`,
 )}\n\n${SESSION_MESSAGE_ID_RULE}`;
 
 export const NOTES_EXTRACTOR_INSTRUCTIONS = composeExtractionInstructions(
@@ -1222,7 +1218,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// on it. Serialized batches make this read the post-merge graph of
 		// every earlier batch (cross-source runs stay parallel — the
 		// digest is source-scoped, so only SAME-source order matters).
-		const graph = getGraph(graphStore);
+		const { graph } = studyGraph(graphStore);
 		const subjectSources = deps.getSubjectSourceIds?.({ chatId: sourceId });
 		const digest = [sourceDigest(graph, sourceId), subjectSources && subjectDigest(graph, subjectSources, sourceId, view)].filter(Boolean).join("\n\n");
 		const prompt = digest === "" ? view : `${digest}\n\n${view}`;
@@ -1255,7 +1251,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	): Promise<AuditVerdicts> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
-		const graph = getGraph(graphStore);
+		const graph = "chatId" in source ? studyGraph(graphStore).graph : getGraph(graphStore);
 		console.info(
 			`[extraction ${jobKey}] auditor starting (${findings.propositions.length} propositions, ` +
 				`${graph.nodes.length} graph nodes)`,
@@ -1809,7 +1805,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const readScope = () => {
 			const sources = sourceIds();
 			if (!sources) throw new SubjectReconciliationRetryError("Môn học không còn tồn tại.");
-			const graph = scopeSubjectGraph(getGraph(graphStore), sources);
+			const graph = scopeSubjectGraph(studyGraph(graphStore).graph, sources);
 			return { graph, sources, fingerprint: subjectGraphFingerprint(graph, sources, language) };
 		};
 		const before = readScope();

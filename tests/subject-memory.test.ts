@@ -39,11 +39,11 @@ test("builds limited Subject memory from graph, recent active notebook notes and
 		return activeOrder.flatMap(({ id }) => items.filter((item) => item.id === id));
 	} } };
 
-	const addGraph = (id: string, name: string, source: string, statement = name) =>
-		stores.graphStore.appendNode({ id, name, statement, aliases: [], createdAt: timestamp, provenance: [{ chatId: source, messageId: "note" }] });
+	const addGraph = (id: string, name: string, source: string, statement = name, messageId = "note") =>
+		stores.graphStore.appendNode({ id, name, statement, aliases: [], createdAt: timestamp, provenance: [{ chatId: source, messageId }] });
 	for (let i = 0; i < 20; i++) addGraph(`n_big_${i}`, `Kiến thức ${i}`, rest[0]!.id, "Mệnh đề ".repeat(500));
 	stores.graphStore.upsertSource({ id: "src_memory_notes", filePath: target.value.sources[0]!.path, importedAt: timestamp });
-	addGraph("n_file", "Giới hạn từ tài liệu", "src_memory_notes");
+	addGraph("n_file", "Giới hạn từ tài liệu", "src_memory_notes", undefined, "");
 	addGraph("n_prior", "Công thức đạo hàm", recent.id);
 	addGraph("n_forbidden", "Graph môn ngoài", remote.id);
 	addGraph("n_trashed", "Graph phiên đã xóa", trashed.id);
@@ -58,7 +58,7 @@ test("builds limited Subject memory from graph, recent active notebook notes and
 	const memory = buildSubjectMemory(deps, current.id, target.value);
 	assert.ok(memory.length <= 1610);
 	assert.match(memory, /Công thức đạo hàm/);
-	assert.match(memory, /Giới hạn từ tài liệu.*tài liệu hoặc chuỗi/);
+	assert.doesNotMatch(memory, /Giới hạn từ tài liệu/);
 	assert.match(memory, /Đạo hàm gần đây.*Nhớ thương sai phân/);
 	assert.match(memory, /Phân biệt liên tục.*Thiếu điều kiện khả vi/);
 	assert.match(memory, /Bài giảng 2/);

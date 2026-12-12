@@ -101,17 +101,17 @@ it("starts a Subject Graph sync, announces progress and warms both snapshots", a
 	});
 	try {
 		const dialog = document.querySelector('[role="dialog"][aria-label="Cài đặt môn học"]')!;
-		const button = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find(({ textContent }) => textContent === "Trích xuất & nối Graph")!;
+		const button = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find(({ textContent }) => textContent === "Trích xuất phiên học")!;
 		await f.click(button);
 		assert.equal(button.disabled, true);
-		assert.match(dialog.querySelector('[role="status"]')?.textContent ?? "", /Đang trích xuất và nối Graph môn học/);
+		assert.match(dialog.querySelector('[role="status"]')?.textContent ?? "", /Đang trích xuất Graph từ các phiên học/);
 		await act(async () => finish(Response.json({ summary: {
-			extractedSessions: 2, skippedSessions: 4, importedSources: 1, addedNodes: 3, addedChains: 4, mergedDuplicates: 1,
-			skippedFiles: [{ path: "D:/missing.pdf", reason: "missing", error: "Không tìm thấy tệp." }], issues: [],
+			extractedSessions: 2, skippedSessions: 4, addedNodes: 3, addedChains: 4, mergedDuplicates: 1,
+			issues: [{ error: "Phiên đang được trích xuất." }],
 		} })));
 		assert.equal(button.disabled, false);
-		assert.match(dialog.querySelector('[role="status"]')?.textContent ?? "", /2 phiên, 1 tệp.*3 nút mới, 4 liên kết mới, 1 nút trùng đã gộp/);
-		assert.match(dialog.querySelector("details")?.textContent ?? "", /Không tìm thấy tệp/);
+		assert.match(dialog.querySelector('[role="status"]')?.textContent ?? "", /2 phiên ·.*3 nút mới, 4 liên kết mới, 1 nút trùng đã gộp/);
+		assert.match(dialog.querySelector("details")?.textContent ?? "", /Phiên đang được trích xuất/);
 		assert.deepEqual(calls, ["/api/subjects/sub_math/notebook", "/api/subjects/sub_math/sync-graph", "/api/graph", "/api/graph/sources"]);
 		assert.equal(graphSnapshots.peek()?.sessions.refreshed, "Phiên vừa trích xuất");
 		assert.deepEqual(sourceSnapshots.peek(), directory);
@@ -130,7 +130,7 @@ it("Subject Graph sync shows a Vietnamese error for non-JSON gateways and empty 
 		},
 	});
 	try {
-		const button = [...f.document.querySelectorAll("button")].find(({ textContent }) => textContent === "Trích xuất & nối Graph")!;
+		const button = [...f.document.querySelectorAll("button")].find(({ textContent }) => textContent === "Trích xuất phiên học")!;
 		for (const message of ["Không đồng bộ được Graph. Hãy thử lại.", "Không đồng bộ được Graph. Hãy thử lại.", "Chưa có model phù hợp."]) {
 			await f.click(button);
 			assert.equal(button.disabled, false);
@@ -248,7 +248,7 @@ it("edits the source list via desktop paths and submits the updated subject", as
 		assert.ok(dialog);
 		const items = [...dialog.querySelectorAll("h2,h3,button")].map(element => element.textContent);
 		const files = items.indexOf("Tài liệu dùng chung");
-		for (const label of ["Trích xuất & nối Graph", "Vở ghi môn học", "Bắt đầu chat mới trong môn này"]) {
+		for (const label of ["Trích xuất phiên học", "Vở ghi môn học", "Bắt đầu chat mới trong môn này"]) {
 			assert.ok(items.indexOf(label) > 0 && items.indexOf(label) < files, label);
 		}
 		assert.ok(items.indexOf("Xóa môn học") > files);

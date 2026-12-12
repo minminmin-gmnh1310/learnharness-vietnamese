@@ -15,6 +15,7 @@ import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import { graphSubjectResolver, subjectGraphSourceIds } from "./subject-graph-sources.ts";
+import { studyGraph } from "../core/graph.ts";
 import { autoTitleSession } from "./auto-title.ts";
 import { analyzeMistakes } from "../agent/subagents/mistakes.ts";
 import { createMistakeScanner, practiceMistakes } from "./mistakes.ts";
@@ -833,7 +834,7 @@ export async function handleChatInput(
 						// WHOLE graph fresh per pose — targets validate against every
 						// proposition, not just the session's picks (pickless sessions
 						// and future graph-tools poses stay valid).
-						graphNodes: () => stores.graphStore.readNodes(),
+						graphNodes: () => studyGraph(stores.graphStore).graph.nodes,
 						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
 						// (same runner/gating as the teacher's — research honestly
 						// absent when no engine is live) and the map readers behind

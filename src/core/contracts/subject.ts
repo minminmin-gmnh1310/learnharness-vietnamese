@@ -20,10 +20,8 @@ export interface Subject {
 export interface SubjectGraphSyncSummary {
 	extractedSessions: number;
 	skippedSessions: number;
-	importedSources: number;
 	addedNodes: number;
 	addedChains: number;
 	mergedDuplicates: number;
-	skippedFiles: Array<{ path: string; reason: "unchanged" | "missing" | "unreadable" | "failed"; error?: string }>;
 	issues: Array<{ sessionId?: string; error: string }>;
 }

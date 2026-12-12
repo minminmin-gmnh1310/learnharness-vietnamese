@@ -138,6 +138,7 @@ export interface GraphStore {
 	appendNode(node: GraphNode): void;
 	/** Raw node lines in append order. */
 	readNodes(): GraphNode[];
+	readStudyNodeIds?(): ReadonlySet<string> | null;
 
 	/** Append one chain ASSERTION (a second session asserting the same
 	 *  (premises, conclusion) appends another line; readers merge). */

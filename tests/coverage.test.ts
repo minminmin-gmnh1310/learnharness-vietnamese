@@ -102,14 +102,14 @@ describe("messageFingerprint — what changes it, what never does", () => {
 		);
 	});
 
-	it("quiz Q&A is INVISIBLE under the teacher-prose ruling (owner, 2026-09-28)", () => {
-		// Neither the asking message nor the graded answer produces view
-		// lines — a quiz exchange can never open or join an extraction run.
+	it("only answered quizzes contribute study evidence, anchored at the question", () => {
 		const asking = assistantWithCalls("a1", [{ id: "q1", name: "quiz", args: { question: "Q?" } }]);
 		const answer = result("r1", "q1", "quiz", { questionText: "Q?", correct: true });
 		assert.deepEqual(messageViewLines(asking, "a1"), []);
 		assert.deepEqual(messageViewLines(answer, "r1"), []);
-		assert.equal(slot([asking, answer], "a1").tokens, 0);
+		assert.equal(slot([asking], "a1").tokens, 0);
+		assert.match(slot([asking, answer], "a1").lines.join("\n"), /TEACHER \[a1\].*Q\?/);
+		assert.equal(slot([asking, result("r2", "q1", "quiz", { questionText: "Q?", dismissed: true })], "a1").tokens, 0);
 		assert.equal(slot([asking, answer], "r1").tokens, 0);
 	});
 
@@ -122,6 +122,9 @@ describe("messageFingerprint — what changes it, what never does", () => {
 			isError: true,
 		} as LhMessage;
 		assert.deepEqual(messageViewLines(failed, "r9"), []);
+		const reading = assistantWithCalls("a1", [{ id: "read1", name: "read", args: { path: "subject.md" } }]);
+		const outline = result("r8", "read1", "read", { text: "Table of contents: Untouched Chapter" });
+		assert.deepEqual(coverageSlots([reading, outline]).flatMap(item => item.lines), []);
 	});
 
 	it("teacherProseBlocks — the prompt material: teacher text blocks only, plain, in order", () => {

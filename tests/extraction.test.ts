@@ -64,7 +64,7 @@ import {
 } from "../src/agent/subagents/extraction.ts";
 import { getGraph, simplifyChains } from "../src/core/graph.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
-import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
+import { coverageOf, coverageSlots } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { subscribe } from "../src/core/events.ts";
 import { PATHS } from "../config.ts";
@@ -339,8 +339,8 @@ function silentModel(): PiEngine {
 
 // ─── transcriptView (pure) ───────────────────────────────────────────────────
 
-describe("transcriptView (pure — teacher prose only, owner 2026-09-28)", () => {
-	it("renders ONLY the teacher's prose — no learner, no checks, no tool notes", () => {
+describe("transcriptView", () => {
+	it("renders teaching and answered questions without raw learner or document text", () => {
 		const { record } = fixtureChat();
 		const view = transcriptView(record);
 
@@ -351,15 +351,13 @@ describe("transcriptView (pure — teacher prose only, owner 2026-09-28)", () =>
 		assert.match(view, /^TEACHER \[a2\] The derivative measures how fast a function changes\.$/m);
 
 		// MESSAGE-ID LABELS (owner, 2026-10-13): the passages carry their
-		// ACTUAL message ids, in exactly messageViewLines' shape — the same
-		// seam the coverage fingerprints hash. No label without prose: a3
-		// (quiz only) and the learner messages are not passages.
-		assert.doesNotMatch(view, /TEACHER \[a3\]/);
+		// The quiz uses its owning tutor message as the study anchor.
+		assert.match(view, /TEACHER \[a3\] Answered study question/);
 		assert.doesNotMatch(view, /TEACHER \[u1\]/);
 		assert.equal(
 			view.slice(view.indexOf("TEACHER")),
-			record.messages.flatMap((m) => messageViewLines(m, m.id)).join("\n\n"),
-			"the view body IS the messageViewLines of the transcript — one shared seam",
+			coverageSlots(record.messages).flatMap(slot => slot.lines).join("\n\n"),
+			"the view body uses the same study projection as coverage",
 		);
 
 		// EVERYTHING else is gone: learner text, quiz blocks, tool notes,
@@ -522,9 +520,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		// Wave D: the coverage unit is the VISIBLE native message — bonded
 		// riders with no view lines (a textless call message) are context,
 		// never checkpointed.
-		const visible = record.messages.filter(
-			(m) => messageViewLines(m, m.id).length > 0,
-		).length;
+		const visible = coverageSlots(record.messages).filter(slot => slot.tokens > 0).length;
 		assert.equal(covered.length, visible);
 		assert.ok(covered.every((c) => c.chatId === chatId && c.fp.length === 64 && c.tokens > 0));
 		assert.equal(ledgers.readCheckpoints().length, 0, "the chat path writes coverage, not the legacy checkpoint");
@@ -1470,9 +1466,9 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		for (const prompt of [EXTRACTOR_INSTRUCTIONS, NOTES_EXTRACTOR_INSTRUCTIONS]) {
 			for (const section of Object.values(EXTRACTION_CORE)) assert.ok(prompt.includes(section));
 		}
-		assert.match(EXTRACTOR_INSTRUCTIONS, /THE GOAL: uncover the source's CORE IDEAS/);
-		assert.match(EXTRACTOR_INSTRUCTIONS, /everything derives from the foundations/);
-		assert.match(EXTRACTOR_INSTRUCTIONS, /what a reference on it would teach/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /THE GOAL: report propositions that were taught/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /relationships explained or worked through/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /tables of contents, outlines, future topics/);
 
 		// THE ANCHOR RULE (owner, 2026-10-13) is SESSION-ONLY: the exact
 		// sentence rides the session instructions; the notes
@@ -1486,7 +1482,7 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 
 		// The preambles differ in exactly their source description.
 		assert.notEqual(SESSION_PREAMBLE, NOTES_PREAMBLE);
-		assert.match(SESSION_PREAMBLE, /a teaching\s+session, rendered as the teacher's prose in reading order/);
+		assert.match(SESSION_PREAMBLE, /a teaching\s+session, rendered as learner-facing teaching/);
 		assert.match(NOTES_PREAMBLE, /the\s+author's personal notes, rendered in reading order/);
 
 		// NO RULE ARMOR (owner, 2026-09-30): the defensive lists are CUT
@@ -1500,13 +1496,9 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		}
 	});
 
-	it("preserves the complete teaching-session prompt byte-for-byte", () => {
-		// Original UTF-8 snapshot, including every newline, preamble and the
-		// session-only anchor rule. Notes-only changes must not alter it.
-		assert.equal(
-			createHash("sha256").update(EXTRACTOR_INSTRUCTIONS, "utf8").digest("hex"),
-			"a8bddd7d47130ed5e39ffe7d8d0ed6efdd6b30407d52cd9838e7be2e465089a6",
-		);
+	it("omits previews of material the learner has not studied", () => {
+		assert.match(EXTRACTOR_INSTRUCTIONS, /document excerpts merely located, skimmed or copied/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /Leave findings empty when there is no study evidence/);
 	});
 
 	it("the notes framing records knowledge without requiring a foundational reconstruction", () => {
@@ -2167,8 +2159,8 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		assert.match(EXTRACTION_CORE.entailment, /[Ee]ntailment is the\s+only link that earns a\s+chain/);
 		assert.match(EXTRACTION_CORE.continuation, /build\s+on it\. Reference an existing idea by its id/);
 		assert.match(EXTRACTION_CORE.submission, /OR existing ids from THE GRAPH SO FAR, verbatim/);
-		assert.match(EXTRACTOR_INSTRUCTIONS, /THE GOAL: uncover the source's CORE IDEAS and show how everything derives from the foundations/);
-		assert.match(EXTRACTOR_INSTRUCTIONS, /examples,\s+notation glosses, and restatements that no argument needs are not core ideas/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /THE GOAL: report propositions that were taught/);
+		assert.match(EXTRACTOR_INSTRUCTIONS, /a document heading, even in a teacher message, is not evidence it was studied/);
 		for (const prompt of [EXTRACTOR_INSTRUCTIONS, NOTES_EXTRACTOR_INSTRUCTIONS]) {
 			for (const section of Object.values(EXTRACTION_CORE)) assert.ok(prompt.includes(section));
 		}

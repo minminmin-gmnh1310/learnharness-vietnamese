@@ -19,14 +19,18 @@ const globals = globalThis as typeof globalThis & {
 	__elnopeBackupTimer?: NodeJS.Timeout;
 };
 
+export function backupBusy(): boolean {
+	return hasRunningTurns() || hasRunningJobs() || hasRunningExtraction() || hasRunningCompaction() ||
+		hasRunningMistakeScan() || hasRunningMistakeReview() || hasRunningSubjectSync() || hasRunningSubjectNotebookCompile() ||
+		hasRunningAutoTitle() || sideChats.hasRunningWork();
+}
+
 export const backups = globals.__elnopeBackup ??= createBackupService({
 	dataDir: PATHS.data,
 	protectedPaths: [process.env.LH_AUTH_FILE ? path.dirname(AUTH_FILE) : AUTH_FILE],
 	readSettings,
 	writeSettings,
-	busy: () => hasRunningTurns() || hasRunningJobs() || hasRunningExtraction() || hasRunningCompaction() ||
-		hasRunningMistakeScan() || hasRunningMistakeReview() || hasRunningSubjectSync() || hasRunningSubjectNotebookCompile() ||
-		hasRunningAutoTitle() || sideChats.hasRunningWork(),
+	busy: backupBusy,
 	onRestore: () => {
 		invalidateMistakeReview();
 		emit("chats-changed", {});

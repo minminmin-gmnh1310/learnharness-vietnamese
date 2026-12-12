@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { randomUUID } from "node:crypto";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
-import { getGraph, graphSessionIndex, graphSessionPropositions } from "../../core/graph.ts";
+import { getGraph, studyGraph, graphSessionIndex, graphSessionPropositions } from "../../core/graph.ts";
 import type { ChatStore, GraphStore } from "../../core/ports.ts";
 import { createPropositionCandidateSearch, propositionCandidateBatch, type CandidateBatch, type CandidateProposition, type CandidateRequest } from "../../core/proposition-candidates.ts";
 
@@ -47,7 +47,7 @@ export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentToo
 			name: "list_sessions",
 			label: "list_sessions",
 			description:
-				"List the sessions of the learner's persistent knowledge graph — every chat or imported-notes file that ever contributed a proposition, most recent first. The map is organized into birth-session clusters (propositions grouped by the session they were first learned in), and session names are those clusters' labels. " +
+				"List sources with studied propositions in the learner's knowledge graph, most recent first. Groups use the proposition's first recorded source. " +
 				"Each line: the session's name, kind (chat/file), how many propositions were born in it, its dates, and its id — use that id with list_propositions. " +
 				"Reading this first shows what he has already covered and when, before you probe anything.",
 			parameters: listSessionsInput,
@@ -143,7 +143,7 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 			return query;
 		});
 		if (!search) {
-			const ranked = createPropositionCandidateSearch(nodes ?? getGraph(deps.graphStore).nodes);
+			const ranked = createPropositionCandidateSearch(nodes ?? studyGraph(deps.graphStore).graph.nodes);
 			search = preferredIds?.size ? (finding, hints) => ranked(finding, hints).sort((a, b) =>
 				Number(preferredIds.has(b.node.id)) - Number(preferredIds.has(a.node.id))) : ranked;
 		}
@@ -202,7 +202,7 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 			execute: serverExecute("list_propositions", listPropositionsInput, async ({ session }): Promise<string> => {
 				const propositions = graphSessionPropositions(deps, session);
 				if (propositions.length === 0) return `No propositions born in session "${session}". Call list_sessions for the current ids.`;
-				const nodes = new Map(getGraph(deps.graphStore).nodes.map((n) => [n.id, n]));
+				const nodes = new Map(studyGraph(deps.graphStore).graph.nodes.map((n) => [n.id, n]));
 				const lines = propositions.map((p) => {
 					const node = nodes.get(p.nodeId);
 					return `- ${p.nodeId} :: ${p.name}\n  statement: ${node?.statement ?? "(unknown)"}`;

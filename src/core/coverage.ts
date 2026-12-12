@@ -1,25 +1,26 @@
 /**
- * Extraction coverage — the pure core. THE TEACHER'S PROSE IS THE UNIT
- * (owner ruling, 2026-09-28): use learner-facing text and send_to_user
- * messages, plus the model solution after a clean Practice conclusion.
- * Learner messages, thinking and answer grades are invisible to coverage.
+ * Extraction coverage uses learner-facing text and send_to_user messages,
+ * plus the model solution after a clean Practice conclusion.
+ * Answered study questions contribute their displayed prompt and correction.
+ * Raw learner messages, thinking and document tool results remain excluded.
  * The fingerprint and the extractor's prompt share the same view lines.
  *
  * A per-chat append-only ledger records which messages have been
  * extracted by CONTENT FINGERPRINT; "uncovered" is DERIVED at read time
  * (fingerprint the current transcript, diff against the ledger) — never
  * dual-tracked. Runs are token-budgeted batches of the oldest uncovered
- * teacher-prose messages: greedy consecutive fill, a message is never
- * split, a single over-budget message rides alone. (The old
- * inseparability bond — call + results in one chunk — died with the
- * ruling: tool results are invisible now, so nothing needs keeping
- * together.)
+ * study passages: greedy consecutive fill, a message is never split, and
+ * a single over-budget message rides alone. Displayed question feedback
+ * joins the originating question's passage.
  */
 
 import { createHash } from "node:crypto";
 
 import type { CoverageEntry } from "./contracts/graph.ts";
 import { failedOutputCallIds, modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, userFacingTextOf, type LhMessage } from "./native-messages.ts";
+import { QUESTION_TOOLS } from "./pending.ts";
+import type { QuestionAnswerData } from "./question-core.ts";
+import { parseQuizBatch } from "./quiz-batch.ts";
 
 export type { CoverageEntry };
 export const AUTO_EXTRACT_MESSAGES = 8;
@@ -111,6 +112,12 @@ export interface CoverageSlot {
  *  and the coverage view — one derivation everywhere). */
 export function coverageSlots(messages: ReadonlyArray<LhMessage>, reveals: ReturnType<typeof practiceReveals> = []): CoverageSlot[] {
 	const failedOutputCalls = failedOutputCallIds(messages);
+	const answers = new Map<string, QuestionAnswerData>();
+	for (const message of messages) {
+		if (message.role !== "toolResult" || message.isError || !(QUESTION_TOOLS as readonly string[]).includes(message.toolName)) continue;
+		const answer = message.details as QuestionAnswerData | undefined;
+		if (answer && !answer.dismissed && typeof answer.questionText === "string") answers.set(message.toolCallId, answer);
+	}
 	const solutions = new Map<string, string[]>();
 	for (const { messageId, solution } of reveals) {
 		if (!solution) continue;
@@ -120,6 +127,20 @@ export function coverageSlots(messages: ReadonlyArray<LhMessage>, reveals: Retur
 	}
 	return messages.map((message) => {
 		const lines = [...messageViewLines(message, message.id, failedOutputCalls), ...(solutions.get(message.id) ?? [])];
+		if (message.role === "assistant") for (const call of message.content) {
+			if (call.type !== "toolCall") continue;
+			const answer = answers.get(call.id);
+			if (!answer) continue;
+			const batch = answer.batch && parseQuizBatch(call.arguments);
+			if (batch) {
+				for (const item of batch.questions) lines.push(`TEACHER [${message.id}] Answered quiz: ${item.question}\n${item.options[item.correctIndex]}\n${item.explanation}`);
+				continue;
+			}
+			const correctChoices = Array.isArray(answer.options) && Array.isArray(answer.correctIndices)
+				? answer.options.filter(option => option && answer.correctIndices!.includes(option.index)).map(option => option.label) : [];
+			const correction = [...correctChoices, answer.explanation, answer.committed].filter((value): value is string => typeof value === "string" && !!value.trim());
+			lines.push(`TEACHER [${message.id}] Answered study question and displayed feedback: ${[answer.questionText, ...correction].join("\n")}`);
+		}
 		return { message, lines, fp: fingerprintLines(message.role, lines), tokens: viewTokens(lines) };
 	});
 }
