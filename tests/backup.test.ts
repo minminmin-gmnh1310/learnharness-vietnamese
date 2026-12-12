@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { BACKUP_DEFAULTS } from "../src/core/backup-settings.ts";
+import { resolveAgentRoute } from "../src/core/agent-routing.ts";
+import { STUDY_AGENT_ROLES, STUDY_MODES, STUDY_ROLE_EFFORTS, type StudyModelsSettings } from "../src/core/settings.ts";
 
 const temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "elnope-backup-test-"));
 after(() => temp.remove());
@@ -126,4 +128,54 @@ test("validates both restore inputs before writing, rejects busy and cross-origi
 	assert.equal(readSettings()?.backup?.directory, archiveDir);
 	assert.equal((await postRestore(new Uint8Array(zip), "application/zip")).status, 200);
 	assert.equal(fs.readdirSync(safety).length, 2);
+});
+
+test("backup and restore keep all study routes and GenZ Shop IDs without credentials", async () => {
+	const service = createBackupService({ dataDir: data, protectedPaths: [profile], readSettings, writeSettings,
+		busy: () => false, now: () => Date.UTC(2026, 11, 10, 9) });
+	const studyModels: StudyModelsSettings = {};
+	for (const mode of STUDY_MODES) {
+		studyModels[mode] = Object.fromEntries(STUDY_AGENT_ROLES.map(role => [role, {
+			provider: role === "background" ? "openrouter" : "genzshop",
+			model: role === "background" ? `fixture/${mode}:free` : `genz-${mode}-${role}`,
+			reasoningEffort: STUDY_ROLE_EFFORTS[mode][role],
+		}]));
+	}
+	const genzshop = { manualModels: STUDY_MODES.flatMap(mode =>
+		STUDY_AGENT_ROLES.filter(role => role !== "background").map(role => studyModels[mode]![role]!.model)) };
+	writeSettings({ version: 1, studyModels, genzshop: { ...genzshop, apiKey: "secret-genzshop" },
+		GENZSHOP_API_KEY: "secret-legacy", customProvider: { baseUrl: "https://example.invalid/v1", apiKey: "secret-custom" } });
+	fs.writeFileSync(path.join(profile, "auth.json"), '{"GENZSHOP_API_KEY":"secret-profile"}');
+	service.configure({ enabled: true, directory: archiveDir, intervalHours: 24, maxSnapshots: 5 });
+	const { snapshots: before } = await service.status();
+	await service.run();
+	const { snapshots } = await service.status();
+	const zip = fs.readFileSync(path.join(archiveDir, snapshots.find(name => !before.includes(name))!));
+	const entries = await decodeBackupZip(zip);
+	assert.ok([...entries.keys()].every(name => !name.startsWith("profile/")));
+	assert.doesNotMatch([...entries.values()].map(entry => entry.toString()).join("\n"), /secret-(genzshop|legacy|custom|profile)/);
+	const archived = JSON.parse(entries.get("settings.json")!.toString());
+	assert.deepEqual(archived.studyModels, studyModels);
+	assert.deepEqual(archived.genzshop, genzshop);
+	writeSettings({ version: 1 });
+	const restored = await postRestore(new Uint8Array(zip), "application/zip");
+	assert.equal(restored.status, 200, await restored.clone().text());
+	const settings = readSettings();
+	assert.deepEqual(settings?.studyModels, studyModels);
+	assert.deepEqual(settings?.genzshop, genzshop);
+	assert.equal(fs.readFileSync(path.join(profile, "auth.json"), "utf8"), '{"GENZSHOP_API_KEY":"secret-profile"}');
+	const { POST } = await import("../app/api/chats/route.ts");
+	for (const mode of STUDY_MODES) {
+		const response = await POST(new Request("http://localhost/api/chats", { method: "POST",
+			body: JSON.stringify({ studyMode: mode, title: `Phiên ${mode}` }) }));
+		assert.equal(response.status, 200);
+		const session = chatStore.getChat((await response.json()).id);
+		assert.equal(session?.settings?.studyMode, mode);
+		for (const role of STUDY_AGENT_ROLES) {
+			const slot = studyModels[mode]![role]!;
+			assert.deepEqual(resolveAgentRoute({ role, studyMode: mode, settings }), {
+				role, studyMode: mode, model: { provider: slot.provider, id: slot.model }, thinkingLevel: slot.reasoningEffort,
+			});
+		}
+	}
 });

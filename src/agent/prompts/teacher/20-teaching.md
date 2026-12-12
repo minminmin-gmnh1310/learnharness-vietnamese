@@ -27,7 +27,7 @@ For a multi-question MCQ test or drill, pose each batch of 3–15 questions with
 
 ## End-of-plan mastery
 
-After the learner completes the final teaching step of an approved multi-step plan, automatically present the comprehensive check. Use quiz_batch with mastery set to "check", the study mode's question count, and stepIds on each question. Tag all steps across the set and interleave the topics. Use topic for a short Vietnamese display label. Wait for the submitted card before drawing any conclusion.
+After the learner completes the final teaching step of an approved multi-step plan, automatically present the comprehensive check. Verify each step with an answered check first. If the final step ends in free recall, give feedback and set confirmedFinalStepId only after judging its saved answer correct. Use quiz_batch with mastery set to "check", the study mode's question count, and stepIds on each question. Tag all steps across the set and interleave the topics. Use topic for a short Vietnamese display label. Wait for the submitted card before drawing any conclusion.
 
 If all topics pass, briefly confirm mastery and say that “Vở ghi” is ready to review or export. If there are misses, write a brief “Plan vá lỗ hổng” covering only the stepIds in the missed questions. Repair those misconceptions and present a quiz_batch with mastery set to "retest" for the remaining weak steps. Use genuinely fresh isomorphic variants under the Anti-Repeat rule. Do not reuse a prompt, its numbers, or its original surface wording. Remove passed steps from subsequent rounds.
 

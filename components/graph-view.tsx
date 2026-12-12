@@ -248,13 +248,20 @@ function tokenHex(cssVar: string): string {
 // ---- Component ------------------------------------------------------------
 
 interface Selection {
-	node: GraphNode;
-	/** The sources that touched this node: chat ids (deep-linkable sessions)
-	 *  and notes-source ids ("src_…" — imported files, static entries). */
-	sourceIds: string[];
+	nodeId: string;
 	/** Node position in container pixels (at click time; camera moves
 	 *  dismiss the card, so it never needs re-anchoring). */
 	anchor: { x: number; y: number };
+}
+
+export function graphNodeCardData(snapshot: GraphSnapshot | null, nodeId: string) {
+	const node = snapshot?.nodes.find((entry) => entry.id === nodeId);
+	if (!snapshot || !node) return null;
+	return {
+		node,
+		sourceIds: snapshot.nodeSessions[nodeId] ?? [],
+		subject: snapshot.clusters.find(({ id, members }) => id.startsWith("subject:") && members.includes(nodeId))?.label,
+	};
 }
 
 /** One labeled range row for the rendering-settings panel. */
@@ -1034,7 +1041,11 @@ export function GraphView({
 	const [sourceSnapshot, setSourceSnapshot] = useState<GraphSnapshot | null>(() => graphSnapshots.peek() ?? null);
 	// Optimistic renames patch the display's session labels without mutating the shared response.
 	const snapshot = useMemo(() => sourceSnapshot && { ...sourceSnapshot, sessions: { ...sourceSnapshot.sessions } }, [sourceSnapshot]);
-	const [selected, setSelected] = useState<Selection | null>(null);
+	const [selection, setSelected] = useState<Selection | null>(null);
+	const selected = useMemo(() => {
+		const detail = selection && graphNodeCardData(snapshot, selection.nodeId);
+		return detail && { ...detail, anchor: selection.anchor };
+	}, [selection, snapshot]);
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
 	const snapshotRef = useRef<GraphSnapshot | null>(null);
@@ -1434,14 +1445,7 @@ export function GraphView({
 			canvas,
 			{
 				onSelect: (nodeId, pos) => {
-					const snap = snapshotRef.current;
-					const node = snap?.nodes.find((n) => n.id === nodeId);
-					if (!snap || !node) return;
-					setSelected({
-						node,
-						sourceIds: snap.nodeSessions[node.id] ?? [],
-						anchor: pos,
-					});
+					setSelected({ nodeId, anchor: pos });
 				},
 				onStageClick: () => setSelected(null),
 				// Right-click → the node context menu (node interlude). Null
@@ -1541,7 +1545,7 @@ export function GraphView({
 	useEffect(() => {
 		rendererRef.current?.setVisible(filtering ? visibleIds : null, subjectDirectEdges);
 		// The open detail card cannot outlive its node's visibility.
-		setSelected((sel) => (sel && visibleIds.has(sel.node.id) ? sel : null));
+		setSelected((sel) => (sel && visibleIds.has(sel.nodeId) ? sel : null));
 	}, [visibleIds, filtering, isEmpty, subjectDirectEdges]);
 
 	// Feed #4 — region tuning. `isEmpty` in the deps (same as Feed #2):
@@ -1746,7 +1750,7 @@ export function GraphView({
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
 					{!chainSelectOpen && startNodeSession && snapshot?.propositions.some(({ id }) => id === selected.node.id) && (
 						<GraphNodeActions disabled={startingSession}
-							subject={snapshot.clusters.find(({ id, members }) => id.startsWith("subject:") && members.includes(selected.node.id))?.label}
+							subject={selected.subject}
 							onStart={(kind) => startNodeSession(selected.node.id, kind)} />
 					)}
 					{selected.sourceIds.length > 0 ? (

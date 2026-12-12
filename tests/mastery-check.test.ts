@@ -23,8 +23,25 @@ const planResult: LhMessage = {
 	id: "plan-result", role: "toolResult", toolName: "plan_init", toolCallId: "plan", isError: false,
 	content: [], details: { ok: true }, timestamp: 1,
 };
-function lesson(): ChatRecord {
-	return { id: "session", title: "Lesson", createdAt: "", updatedAt: "", tree, messages: [planResult] };
+function lesson(completed = true): ChatRecord {
+	const record: ChatRecord = { id: "session", title: "Lesson", createdAt: "", updatedAt: "", tree, messages: [planResult] };
+	if (completed) for (const { id } of tree.nodes) answerStep(record, id, "correct");
+	return record;
+}
+
+function answerStep(record: ChatRecord, nodeId: string, answer: "correct" | "incorrect" | "recall", type = "check") {
+	const id = `step-${nodeId}-${record.messages.length}`;
+	const tool = answer === "recall" ? "explain" : "quiz";
+	const question = `Kiểm chứng bước ${nodeId}?`;
+	const options = [{ label: "Đúng", value: "yes" }, { label: "Sai", value: "no" }];
+	const call = tool === "explain" ? fauxToolCall(tool, { type, nodeId, question, correctAnswer: "Lập luận mẫu." }, { id })
+		: fauxToolCall(tool, { type, nodeId, question, options, explanation: "Áp dụng định nghĩa.", correctAnswer: "yes" }, { id });
+	record.messages.push({ ...fauxAssistantMessage([call], { stopReason: "toolUse" }), id: `pose-${id}` });
+	record.messages.push(...inputAppends(record, { type: "answer", toolCallId: id, answer: {
+		kind: tool, questionText: question, answeredAt: new Date().toISOString(), dontKnow: false,
+		answers: tool === "quiz" ? [{ ...(options[answer === "correct" ? 0 : 1]!), index: answer === "correct" ? 1 : 2 }] : [],
+		...(tool === "explain" ? { text: "Bài làm đã nộp." } : { correct: answer === "correct" }),
+	} }));
 }
 
 function batch(mastery: "check" | "retest", steps: string[][], n: number, context: string): QuizBatch {
@@ -50,6 +67,31 @@ function submit(record: ChatRecord, quiz: QuizBatch, id: string, misses: number[
 	record.messages.push(result);
 	return result;
 }
+
+test("mastery waits for saved checks on the current plan, including final free-recall confirmation", async () => {
+	const record = lesson(false);
+	const check = batch("check", [["roots", "rules", "proof", "transfer"]], 5, "Tổng kết");
+	const tool = () => quizBatchTool(undefined, { getChat: () => record, studyMode: "fast" });
+	const early = await tool().execute("early", check);
+	assert.equal(early.isError, true);
+	assert.match(JSON.stringify(early.content), /Teach and verify.*roots, rules, proof, transfer/);
+	assert.equal((await tool().execute("drill", { questions: check.questions })).terminate, true);
+	answerStep(record, "roots", "correct", "predict");
+	answerStep(record, "rules", "incorrect");
+	assert.deepEqual([...planMasteryState(record)!.completed], []);
+	answerStep(record, "roots", "recall");
+	answerStep(record, "rules", "correct");
+	answerStep(record, "proof", "correct");
+	const confirmed = { ...check, confirmedFinalStepId: "transfer" };
+	assert.equal((await tool().execute("no-answer", confirmed)).isError, true);
+	answerStep(record, "transfer", "recall");
+	assert.equal((await tool().execute("no-confirmation", check)).isError, true);
+	assert.equal((await tool().execute("wrong-step", { ...confirmed, confirmedFinalStepId: "proof" })).isError, true);
+	record.messages = JSON.parse(JSON.stringify(record.messages));
+	assert.equal((await tool().execute("complete", confirmed)).terminate, true);
+	record.messages.push({ ...planResult, id: "replacement-plan" });
+	assert.equal((await tool().execute("new-plan", confirmed)).isError, true);
+});
 
 test("teaching prompts and real quiz tool agree on mode counts, interleaved step coverage and bypasses", async () => {
 	const record = lesson();

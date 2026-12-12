@@ -9,6 +9,8 @@ export const QUIZ_BATCH_LABEL = "Bài trắc nghiệm";
 const line = Type.String({ minLength: 1, maxLength: 2400 });
 export const quizBatchSchema = Type.Object({
 	mastery: Type.Optional(Type.Union([Type.Literal("check"), Type.Literal("retest")])),
+	confirmedFinalStepId: Type.Optional(Type.String({ pattern: "^[a-z0-9_-]+$",
+		description: "For an end-of-plan check only, confirm the final free-recall step after grading its saved answer as correct." })),
 	questions: Type.Array(Type.Object({
 		question: line,
 		options: Type.Array(line, { minItems: 4, maxItems: 4 }),

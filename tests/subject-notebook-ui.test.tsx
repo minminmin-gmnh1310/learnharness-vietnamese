@@ -107,3 +107,43 @@ for (const mode of ["fresh", "empty", "uncached", "stale"] as const) it(`Subject
 		await f.close();
 	}
 });
+
+it("refetches a matching notebook snapshot when notes change during compilation", async () => {
+	let getCount = 0;
+	let finishCompile!: (response: Response) => void;
+	let finishRefresh!: (response: Response) => void;
+	const compileResponse = new Promise<Response>(resolve => { finishCompile = resolve; });
+	const freshResponse = new Promise<Response>(resolve => { finishRefresh = resolve; });
+	const oldSnapshot: SubjectNotebookSnapshot = {
+		rawEntries: rawEntries.slice(0, 1), sourceFingerprint: "before", savedCompiled: compiled,
+	};
+	const freshCompiled = { ...compiled, sourceFingerprint: "after", sourceEntryCount: 3, compiledMarkdown: "## Bản biên soạn mới" };
+	const f = await mountPluginChrome({ activate() {} }, <SubjectNotebook subjectId="test" subjectName="Xác suất" />, {
+		fetch: async input => {
+			if (String(input).endsWith("/compile")) return compileResponse;
+			return ++getCount <= 2 ? Response.json(oldSnapshot) : freshResponse;
+		},
+	});
+	const button = (label: string) => {
+		const found = [...f.document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes(label));
+		assert.ok(found, label);
+		return found;
+	};
+	try {
+		await f.click(button("Vở ghi môn học"));
+		await act(async () => finishCompile(Response.json({ compiled: freshCompiled })));
+		assert.equal(getCount, 3);
+		assert.match(f.document.body.textContent!, /Bản biên soạn cũ/);
+		assert.equal(button("Ghi chú gốc").textContent, "Ghi chú gốc (1)");
+		await act(async () => finishRefresh(Response.json({ rawEntries, sourceFingerprint: "after", savedCompiled: freshCompiled })));
+		assert.match(f.document.body.textContent!, /Bản biên soạn mới/);
+		assert.equal(button("Ghi chú gốc").textContent, "Ghi chú gốc (3)");
+		await f.click(button("Ghi chú gốc"));
+		assert.equal(f.document.querySelectorAll("article").length, 3);
+		assert.match(f.document.body.textContent!, /Độ lệch chuẩn/);
+	} finally {
+		finishCompile(Response.json({}));
+		finishRefresh(Response.json({}));
+		await f.close();
+	}
+});

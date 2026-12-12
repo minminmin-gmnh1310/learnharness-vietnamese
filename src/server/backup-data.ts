@@ -105,10 +105,10 @@ export async function readBackupData(root: string): Promise<Map<string, Buffer> 
 export function portableSettings(bytes: Buffer) {
 	const value: unknown = JSON.parse(bytes.toString("utf8"));
 	if (!record(value)) throw new InvalidBackup();
-	const { version, general, dictation, claudeCode, agent, models, customProvider, appearance, graph, compaction } =
+	const { version, general, dictation, claudeCode, agent, models, studyModels, genzshop, customProvider, appearance, graph, compaction } =
 		sanitizeUserSettings(value)!;
 	return {
-		version, general, dictation, claudeCode, models, customProvider, appearance, graph, compaction,
+		version, general, dictation, claudeCode, models, studyModels, genzshop, customProvider, appearance, graph, compaction,
 		agent: fileAccessFromRecord(value).ok ? agent : { ...agent, fileAccess: { restricted: true, folders: [] } },
 		...(value.backup !== undefined ? {
 			backup: { intervalHours: backupSettings(value.backup).intervalHours, maxSnapshots: backupSettings(value.backup).maxSnapshots },

@@ -9,6 +9,7 @@ import { buildSubjectSessionGroups, SubjectSidebarSection } from "../components/
 import { SubjectWorkspace } from "../components/subject-workspace.tsx";
 import { graphSnapshots, sourceSnapshots } from "../components/graph-snapshots.ts";
 import { GraphCanvasRenderer } from "../components/graph-canvas.ts";
+import { graphNodeCardData } from "../components/graph-view.tsx";
 import type { ChatListItem, GraphSnapshot, Subject } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
@@ -65,6 +66,19 @@ const graph: GraphSnapshot = {
 	nodes, propositions: nodes, edges: [], logicalEdges: [], impLinks: [], chains: [], sessions: {}, fileSources: {},
 	nodeSessions: {}, clusters: [], positions: Object.fromEntries(nodes.map(({ id }, index) => [id, { x: index, y: index }])),
 };
+
+it("looks up an open Graph node's sessions and subject again after Trash refresh", () => {
+	const nodeId = "shared";
+	const snapshot: GraphSnapshot = { ...graph, nodeSessions: { [nodeId]: ["trashed", "kept"] },
+		clusters: [{ id: `subject:${math.id}`, members: [nodeId], label: math.name }] };
+	assert.deepEqual(graphNodeCardData(snapshot, nodeId)?.sourceIds, ["trashed", "kept"]);
+	assert.equal(graphNodeCardData(snapshot, nodeId)?.subject, math.name);
+	const refreshed: GraphSnapshot = { ...snapshot, nodeSessions: { [nodeId]: ["kept"] },
+		clusters: [{ id: `subject:${physics.id}`, members: [nodeId], label: physics.name }] };
+	assert.deepEqual(graphNodeCardData(refreshed, nodeId)?.sourceIds, ["kept"]);
+	assert.equal(graphNodeCardData(refreshed, nodeId)?.subject, physics.name);
+	assert.equal(graphNodeCardData({ ...refreshed, nodes: refreshed.nodes.filter(node => node.id !== nodeId) }, nodeId), null);
+});
 
 it("starts a Subject Graph sync, announces progress and warms both snapshots", async () => {
 	let finish!: (response: Response) => void;

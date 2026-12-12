@@ -32,12 +32,18 @@ export function SubjectNotebook({ subjectId, subjectName, onOpenSource }: { subj
 	const failed = useRef(new Map<string, string>());
 	const running = useRef(false);
 	const prefetch = useRef<AbortController | null>(null);
+	const readTicket = useRef(0);
+	const loadedFingerprint = useRef<string | undefined>(undefined);
 	const filename = slugFilename(subjectName.replace(/[đĐ]/g, "d")) || "mon-hoc";
 
 	useEffect(() => {
 		const controller = new AbortController();
 		prefetch.current = controller;
-		void loadNotebook(url, controller.signal).then(data => { if (!controller.signal.aborted) setSnapshot(data); }, () => {});
+		void loadNotebook(url, controller.signal).then(data => {
+			if (controller.signal.aborted) return;
+			loadedFingerprint.current = data.sourceFingerprint;
+			setSnapshot(data);
+		}, () => {});
 		return () => controller.abort();
 	}, [url]);
 
@@ -58,7 +64,20 @@ export function SubjectNotebook({ subjectId, subjectName, onOpenSource }: { subj
 			if (!response.ok || !result.compiled) throw new Error(result.error || "Không biên soạn được vở ghi.");
 			const compiled = result.compiled;
 			failed.current.delete(compiled.sourceFingerprint);
-			setSnapshot(current => current && { ...current, savedCompiled: compiled });
+			if (compiled.sourceFingerprint !== loadedFingerprint.current) {
+				const ticket = ++readTicket.current;
+				try {
+					const latest = await loadNotebook(url);
+					if (ticket === readTicket.current) {
+						loadedFingerprint.current = latest.sourceFingerprint;
+						setSnapshot(latest);
+					}
+				} finally {
+					if (ticket === readTicket.current) setLoading(false);
+				}
+			} else {
+				setSnapshot(current => current?.sourceFingerprint === compiled.sourceFingerprint ? { ...current, savedCompiled: compiled } : current);
+			}
 		} catch (failure) {
 			const message = failure instanceof Error && failure.message !== "Failed to fetch" ? failure.message : "Không biên soạn được vở ghi. Hãy thử lại.";
 			failed.current.set(key, message);
@@ -71,14 +90,18 @@ export function SubjectNotebook({ subjectId, subjectName, onOpenSource }: { subj
 
 	const refresh = async (force = false) => {
 		prefetch.current?.abort();
+		const ticket = ++readTicket.current;
 		setLoading(true);
 		setError("");
 		try {
 			const data = await loadNotebook(url);
+			if (ticket !== readTicket.current) return;
+			loadedFingerprint.current = data.sourceFingerprint;
 			setSnapshot(data);
 			setLoading(false);
 			void compile(data, force);
 		} catch {
+			if (ticket !== readTicket.current) return;
 			setError(unknownError);
 			setLoading(false);
 		}

@@ -15,7 +15,11 @@ export const pluginInfo = (id = "fixture"): PluginInfo => ({
 });
 
 /** In-memory plugins/fetch only: never opens a real data directory or provider. */
-export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, prepareDom }: { strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
+export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, {
+	strictMode = false, pathname = "/plugins/fixture/overview",
+	fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); },
+	prepareDom, connect = () => ({ close() {}, onOpen() {}, onEvent() {} }),
+}: { strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void); connect?: () => NotifySource } = {}) {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const globals = {
 		window: dom.window, self: dom.window, document: dom.document, innerWidth: 900, innerHeight: 700,
@@ -54,7 +58,6 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 		importModule: async () => frontend, pathname: () => pathname, navigate() {},
 	});
 	window.__lhPluginWindow = owner;
-	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
 	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
 	const root = createRoot(document.querySelector("#root")!);
 	const render = async (content: ReactNode) => {

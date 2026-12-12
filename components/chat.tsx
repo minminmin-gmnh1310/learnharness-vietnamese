@@ -704,6 +704,8 @@ export function Chat({
 	// must not churn), and the sidebar patch is instant via the window event —
 	// its 2.5s poll is only a backstop.
 	const [titleText, setTitleText] = useState(title);
+	const titleRevision = useRef(0);
+	useEffect(() => () => { titleRevision.current++; }, [chatId]);
 	const [renaming, setRenaming] = useState(false);
 	const [titleDraft, setTitleDraft] = useState("");
 	const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -720,6 +722,7 @@ export function Chat({
 					body: JSON.stringify({ title: t }),
 				});
 				if (!res.ok) throw new Error(`rename failed: ${res.status}`);
+				titleRevision.current++;
 				setTitleText(t);
 				window.dispatchEvent(
 					new CustomEvent("lh:chat-renamed", { detail: { id: chatId, title: t } }),
@@ -762,14 +765,20 @@ export function Chat({
 	useEffect(() => {
 		const onRenamed = (e: Event) => {
 			const { id, title } = (e as CustomEvent<{ id: string; title: string }>).detail;
-			if (id === chatId) setTitleText((prev) => (title !== prev ? title : prev));
+			if (id === chatId) {
+				titleRevision.current++;
+				setTitleText(title);
+			}
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
 		return () => window.removeEventListener("lh:chat-renamed", onRenamed);
 	}, [chatId]);
 
 	useServerEvent("chat-title-changed", (event) => {
-		if (event.chatId === chatId) setTitleText(event.title);
+		if (event.chatId === chatId) {
+			titleRevision.current++;
+			setTitleText(event.title);
+		}
 	});
 
 	// The Esc chain's last link: abort the turn. The background runner
@@ -1819,7 +1828,15 @@ export function Chat({
 		}, 250);
 	});
 	// Reconnect catch-up: events missed while the channel was down.
-	useServerResync(() => fetchJobsRef.current());
+	useServerResync(() => {
+		fetchJobsRef.current();
+		const revision = ++titleRevision.current;
+		void readRecord({ adoption: "none", isCurrent: () => titleRevision.current === revision })
+			.then((record) => {
+				if (titleRevision.current === revision && typeof record?.title === "string") setTitleText(record.title);
+			})
+			.catch(() => { /* Keep the last title until the next event or reconnect. */ });
+	});
 	useEffect(
 		() => () => {
 			if (fetchDebounceRef.current) clearTimeout(fetchDebounceRef.current);

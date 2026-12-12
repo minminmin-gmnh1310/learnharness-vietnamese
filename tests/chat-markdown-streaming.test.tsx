@@ -25,6 +25,45 @@ function prepareTranscriptDom(dom: ReturnType<typeof parseHTML>) {
 	return () => { for (const { object, key, descriptor } of saved) { if (descriptor) Object.defineProperty(object, key, descriptor); else Reflect.deleteProperty(object, key); } };
 }
 
+test("an SSE reconnect refreshes the chat header title without replacing the transcript", async (t) => {
+	let openEvents!: () => void;
+	let savedTitle = "Tiêu đề ban đầu";
+	const messages = [newUserMessage("Nội dung đang hiển thị")];
+	const fixture = await mountPluginChrome({ activate() {} },
+		<Chat chatId="one" title={savedTitle} initialMessages={messages} />, {
+			pathname,
+			prepareDom(dom) {
+				const restore = prepareTranscriptDom(dom);
+				const observer = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+				Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+				return () => {
+					restore();
+					if (observer) Object.defineProperty(globalThis, "ResizeObserver", observer);
+					else Reflect.deleteProperty(globalThis, "ResizeObserver");
+				};
+			},
+			connect: () => ({ close() {}, onEvent() {}, onOpen(callback) { openEvents = callback; } }),
+			fetch: async input => {
+				const url = String(input);
+				if (url === "/api/chats/one") return Response.json({ id: "one", title: savedTitle,
+					messages: [newUserMessage("Nội dung khác trên máy chủ")] });
+				if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+				if (url === "/api/settings") return Response.json({});
+				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
+				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
+				return new Response(null, { status: 404 });
+			},
+		});
+	t.after(() => fixture.close());
+	await act(async () => openEvents());
+	assert.match(fixture.document.body.textContent!, /Tiêu đề ban đầu/);
+	savedTitle = "Tiêu đề tự động mới";
+	await act(async () => openEvents());
+	assert.match(fixture.document.body.textContent!, /Tiêu đề tự động mới/);
+	assert.match(fixture.document.body.textContent!, /Nội dung đang hiển thị/);
+	assert.doesNotMatch(fixture.document.body.textContent!, /Nội dung khác trên máy chủ/);
+});
+
 test("the real transcript repairs only the arriving Markdown part, and finishes it before the turn settles", async () => {
 	const oldest: LhMessage = { ...fauxAssistantMessage("Oldest transcript explanation"), id: "oldest" };
 	const previous: LhMessage = { ...fauxAssistantMessage("before **literal"), id: "previous" };
