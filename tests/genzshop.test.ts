@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 import { normalizeContext, type AssistantMessage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { GENZSHOP_PROVIDER } from "../src/core/auth-keys.ts";
-import { applyStudyModel, STUDY_MODES } from "../src/core/settings.ts";
+import { applyStudyModel, CURRENT_SETTINGS_VERSION, STUDY_AGENT_ROLES, STUDY_MODES, type StudyModelSlot } from "../src/core/settings.ts";
 import { resolveAgentRoute } from "../src/core/agent-routing.ts";
 import { genzshopVisibleContent } from "../src/core/genzshop-output.ts";
 import { collectSessionNotebookNotes, extractNotebookNotes } from "../src/core/notebook-notes.ts";
@@ -29,8 +29,9 @@ after(() => root.remove());
 const { GET: keys } = await import("../app/api/keys/route.ts");
 const { PUT: saveKey } = await import("../app/api/keys/[id]/route.ts");
 const { PUT: saveSettings } = await import("../app/api/settings/[section]/route.ts");
+const { GET: getSettings } = await import("../app/api/settings/route.ts");
 const { catalogSlots, modelCatalog } = await import("../src/server/model-catalog.ts");
-const { readSettings } = await import("../src/store/settings.ts");
+const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { piEngineForSpec } = await import("../src/agent/models.ts");
 
 const key = "sk-genzshop-synthetic-fixture-1234567890";
@@ -58,6 +59,33 @@ test("the standard Providers key API unlocks both native IDs and persists extra 
 	assert.deepEqual(catalogSlots().cheap?.model, { provider, id: exact });
 	assert.ok(modelCatalog().models.some((model) => model.provider === provider && model.id === exact));
 	assert.ok(!JSON.stringify(readSettings()).includes(key));
+});
+
+test("version 2 Agent writes round-trip all modes, roles and efforts without legacy models replacing them", async () => {
+	const previous = readSettings();
+	assert.ok(previous);
+	const legacy = { strong: { model: { provider: "anthropic", id: "legacy-only" } } };
+	const studyModels = applyStudyModel({ provider: "chatgpt", id: "subscription-fixture" });
+	writeSettings({ ...previous, version: CURRENT_SETTINGS_VERSION, models: legacy, studyModels });
+	const efforts = ["minimal", "low", "medium", "high", "xhigh", "off"] as const satisfies readonly StudyModelSlot["reasoningEffort"][];
+	try {
+		for (const [i, mode] of STUDY_MODES.entries()) {
+			for (const [j, role] of STUDY_AGENT_ROLES.entries()) {
+				studyModels[mode]![role] = { provider, model: models[j % models.length]!, reasoningEffort: efforts[(i * 4 + j) % efforts.length]! };
+				const response = await saveSettings(new Request("http://localhost/api/settings/studyModels", {
+					method: "PUT", body: JSON.stringify(studyModels),
+				}), { params: Promise.resolve({ section: "studyModels" }) });
+				assert.equal(response.status, 200, await response.clone().text());
+				const { settings } = await response.json();
+				assert.equal(settings.version, CURRENT_SETTINGS_VERSION);
+				assert.deepEqual(settings.studyModels, studyModels);
+				assert.deepEqual(readSettings()?.studyModels, studyModels);
+				const fetched = await (await getSettings()).json();
+				assert.deepEqual(fetched.settings.studyModels, studyModels);
+				assert.deepEqual(fetched.settings.models.strong.model, legacy.strong.model);
+			}
+		}
+	} finally { writeSettings(previous); }
 });
 
 const callee = { type: "toolCall", id: "toolu_fixture", name: "record_answer", arguments: { result: "ok" } } as const;

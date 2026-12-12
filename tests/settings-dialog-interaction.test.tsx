@@ -9,7 +9,7 @@ import { AgentRouteBadge } from "../components/agent-route-badge.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type CloseOutcome, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { SettingsDialogProvider, useSettingsDialog } from "../components/settings/settings-dialog.tsx";
 import { BACKUP_DEFAULTS } from "../src/core/backup-settings.ts";
-import { applyStudyModel, STUDY_AGENT_ROLES } from "../src/core/settings.ts";
+import { applyStudyModel, CURRENT_SETTINGS_VERSION, STUDY_AGENT_ROLES, type UserSettings } from "../src/core/settings.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 let root: Root | undefined;
@@ -36,17 +36,23 @@ function fixture({ routing = false, offlineCli = false } = {}) {
 	};
 	let settingsReads = 0;
 	const routingWrites: unknown[] = [];
+	let routingRecord: UserSettings = { version: CURRENT_SETTINGS_VERSION, ...(offlineCli ? { claudeCode: { enabled: true } } : {}),
+		...(routing ? { studyModels: applyStudyModel({ provider: "chatgpt", id: "gpt-fixture" }) } : {}) };
+	let failRoutingWrite = false;
 	const claude = { provider: "claude-code", id: "sonnet", input: ["text", "image"], reasoning: true, supportedLevels: ["low", "medium", "high"] };
 	globalThis.fetch = async (input, init) => {
 		if (String(input) === "/api/settings") {
 			settingsReads++;
-			return Response.json({ settings: { version: 1, ...(offlineCli ? { claudeCode: { enabled: true } } : {}) } });
+			return Response.json({ settings: routing ? routingRecord : { version: 1 } });
 		}
 		if (String(input) === "/api/keys") return Response.json({ keys: [], providers: [] });
 		if (String(input) === "/api/settings/prompts") return Response.json({ prober: [], teacher: [], practice: [] });
 		if (String(input) === "/api/models") return Response.json({
 			// Unverified and paid entries may remain in the raw picker catalog.
 			models: routing ? [
+				{ provider: "genzshop", id: "deepseek-v4.1-flash-1017", reasoning: true, supportedLevels: ["low", "medium", "high"] },
+				{ provider: "genzshop", id: "genz-alternate", reasoning: true, supportedLevels: ["low", "medium", "high"] },
+				{ provider: "chatgpt", id: "gpt-fixture", reasoning: true, supportedLevels: ["minimal", "low", "medium", "high", "xhigh"] },
 				{ provider: "openrouter", id: "vendor/paid", input: ["text", "image"] },
 				{ provider: "openrouter", id: "meta/muse-ember-1.1:free", input: ["text"] },
 				...(offlineCli ? [] : [claude]),
@@ -54,13 +60,15 @@ function fixture({ routing = false, offlineCli = false } = {}) {
 			routingModels: offlineCli ? [claude] : [],
 			slots: {}, providers: routing ? [
 				{ id: "genzshop", keyPresent: true }, { id: "openrouter", keyPresent: true },
-				{ id: "claude-code", keyPresent: !offlineCli }, { id: "custom", keyPresent: true }, { id: "anthropic", keyPresent: true },
+				{ id: "claude-code", keyPresent: !offlineCli }, { id: "custom", keyPresent: true }, { id: "anthropic", keyPresent: true }, { id: "chatgpt", keyPresent: true },
 			] : [],
 		});
 		if (String(input) === "/api/settings/studyModels" && init?.method === "PUT") {
 			const studyModels = JSON.parse(String(init.body));
 			routingWrites.push(studyModels);
-			return Response.json({ settings: { version: 1, studyModels, ...(offlineCli ? { claudeCode: { enabled: true } } : {}) } });
+			if (failRoutingWrite) { failRoutingWrite = false; return new Response("<html>Bad gateway</html>", { status: 502 }); }
+			routingRecord = { ...routingRecord, studyModels };
+			return Response.json({ settings: routingRecord });
 		}
 		if (String(input) === "/api/search") return Response.json({ available: false });
 		if (String(input) === "/api/backup/status") return Response.json({ settings: BACKUP_DEFAULTS, snapshots: [], directoryAvailable: false, running: false });
@@ -89,6 +97,7 @@ function fixture({ routing = false, offlineCli = false } = {}) {
 		closeCalls,
 		settingsReads: () => settingsReads,
 		routingWrites,
+		failNextRoutingWrite() { failRoutingWrite = true; },
 		outcome(next: CloseOutcome) { outcome = next; },
 		async mount() {
 			await act(async () => root!.render(<InteractionLayersProvider><SettingsDialogProvider><Harness /></SettingsDialogProvider></InteractionLayersProvider>));
@@ -148,11 +157,46 @@ it("one Agent tab applies a GenZ Shop model to all 12 slots and preserves a manu
 	await change("Luyện tập · Mô hình", "proxy/deepseek-r1:exact", "input");
 	const save = panel.querySelector<HTMLButtonElement>('button[aria-label="Lưu Luyện tập"]')!;
 	assert.equal(save.disabled, false);
-	await act(async () => { save.click(); });
+	await act(async () => { save.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
 	assert.deepEqual(f.routingWrites.at(-1), {
 		...defaults,
 		deep: { ...defaults.deep, practice: { provider: "claude-code", model: "proxy/deepseek-r1:exact", reasoningEffort: "high" } },
 	});
+});
+
+it("auto-saves provider, catalog model and effort, retains a failed edit and reloads the acknowledged version 2 matrix", async () => {
+	const f = fixture({ routing: true });
+	await f.mount(); await f.open("agent");
+	const control = (label: string) => byTest("section-agent").querySelector<HTMLSelectElement>(`select[aria-label="Kiểm tra · ${label}"]`)!;
+	const select = async (label: string, value: string) => {
+		const element = control(label);
+		Object.defineProperty(element, "value", { configurable: true, value });
+		await act(async () => element.dispatchEvent(new window.Event("change", { bubbles: true })));
+		Reflect.deleteProperty(element, "value");
+	};
+	const tab = async (name: string) => {
+		const button = [...byTest("section-agent").querySelectorAll("button")].find(el => el.textContent === name)!;
+		await act(async () => button.click());
+	};
+	const last = () => f.routingWrites.at(-1) as NonNullable<UserSettings["studyModels"]>;
+	await tab("Học nhanh");
+	await select("Nhà cung cấp", "genzshop");
+	assert.deepEqual(last().fast?.probing, { provider: "genzshop", model: "deepseek-v4.1-flash-1017", reasoningEffort: "low" });
+	assert.match(byTest("section-agent").textContent ?? "", /Đã lưu cấu hình mô hình/);
+	await select("Mô hình trong danh mục", "genz-alternate");
+	assert.equal(last().fast?.probing?.model, "genz-alternate");
+	f.failNextRoutingWrite();
+	await select("Suy luận", "high");
+	assert.match(byTest("settings-error").textContent ?? "", /Không lưu được cấu hình mô hình \(HTTP 502\)/);
+	assert.notEqual(byTest("section-agent").querySelector<HTMLButtonElement>('button[aria-label="Lưu Kiểm tra"]')?.disabled, true);
+	await select("Suy luận", "medium");
+	assert.equal(last().fast?.probing?.reasoningEffort, "medium");
+	assert.equal(last().deep?.probing?.provider, "chatgpt");
+	await tab("Học sâu"); await tab("Học nhanh");
+	assert.equal(byTest("study-role-probing").querySelector<HTMLInputElement>('input[aria-label="Kiểm tra · Mô hình"]')?.value, "genz-alternate");
+	await f.escape(); await f.open("agent"); await tab("Học nhanh");
+	assert.equal(f.settingsReads(), 2);
+	assert.equal(byTest("study-role-probing").querySelector<HTMLInputElement>('input[aria-label="Kiểm tra · Mô hình"]')?.value, "genz-alternate");
 });
 
 it("the route badge renders the provider, exact free ID, and actual reasoning effort", () => {

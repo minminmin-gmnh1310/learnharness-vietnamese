@@ -22,6 +22,7 @@
  */
 
 import {
+	type ComponentProps,
 	createContext,
 	useCallback,
 	useContext,
@@ -97,6 +98,7 @@ interface SettingsWriteOrder {
 	fileAccessError?: string | null;
 	pendingWrites: number;
 	generalWrite?: Promise<boolean>;
+	studyModelsWrite?: Promise<boolean>;
 	promptDeletion?: Promise<void>;
 	listeners: Set<(record: UserSettings, fileAccessError: string | null) => void>;
 }
@@ -332,20 +334,22 @@ export function SettingsDialogBody({
 					headers: { "content-type": "application/json" },
 					body: JSON.stringify(body),
 				});
+				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; error?: string; fileAccessError?: string } | null;
 				if (!res.ok) {
-					const detail = (await res.json().catch(() => ({}))) as {
-						error?: string;
-					};
-					if (ticket === writeOrder.current.issued) setError(`${section}: ${detail.error ?? res.status}`);
+					const detail = typeof reply?.error === "string" && reply.error.trim() ? reply.error : null;
+					if (ticket === writeOrder.current.issued) setError(section === "studyModels"
+						? detail ?? `Không lưu được cấu hình mô hình (HTTP ${res.status}). Hãy thử lại.`
+						: `${section}: ${detail ?? res.status}`);
 					return false;
 				}
 				// Only the acknowledged record is canonical: never substitute the
 				// request body, including when normalization leaves the old value.
-				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; fileAccessError?: string } | null;
 				const stored = reply?.settings;
-				if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.version !== 1 ||
+				if (!stored || typeof stored !== "object" || Array.isArray(stored) || !Number.isInteger(stored.version) || stored.version < 1 ||
 					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
-					if (ticket === writeOrder.current.issued) setError(`${section}: Could not confirm saved settings. Your input has been kept.`);
+					if (ticket === writeOrder.current.issued) setError(section === "studyModels"
+						? "Không xác nhận được cấu hình mô hình đã lưu. Thay đổi của bạn vẫn được giữ để thử lại."
+						: `${section}: Could not confirm saved settings. Your input has been kept.`);
 					return false;
 				}
 				if (ticket >= writeOrder.current.acknowledged) {
@@ -360,7 +364,9 @@ export function SettingsDialogBody({
 				notifySettingsSaved(section);
 				return confirms?.(stored) ?? true;
 			} catch (error) {
-				if (ticket === writeOrder.current.issued) setError(`${section}: ${error instanceof Error ? error.message : String(error)}`);
+				if (ticket === writeOrder.current.issued) setError(section === "studyModels"
+					? "Không kết nối được để lưu cấu hình mô hình. Hãy thử lại."
+					: `${section}: ${error instanceof Error ? error.message : String(error)}`);
 				return false;
 			} finally {
 				authority.pendingWrites--;
@@ -379,6 +385,17 @@ export function SettingsDialogBody({
 		});
 		return result;
 	}
+
+	const updateStudyModels: ComponentProps<typeof StudyModelSettings>["save"] = (change) => {
+		const authority = writeOrder.current;
+		const save = () => write("studyModels", change(authority.record?.studyModels ?? {}));
+		const result = authority.studyModelsWrite ? authority.studyModelsWrite.then(save) : save();
+		authority.studyModelsWrite = result;
+		void result.finally(() => {
+			if (authority.studyModelsWrite === result) authority.studyModelsWrite = undefined;
+		});
+		return result;
+	};
 
 	function saveMaxOutputTokens(draft: string) {
 		const value = draft === "" ? undefined : Number(draft);
@@ -579,7 +596,7 @@ export function SettingsDialogBody({
 									testid="section-agent"
 								>
 									<StudyModelSettings settings={record.studyModels} defaultStudyMode={resolveStudyMode(record.general)}
-										cliEnabled={record.claudeCode?.enabled} save={(next) => write("studyModels", next)} />
+										cliEnabled={record.claudeCode?.enabled} save={updateStudyModels} />
 									<AgentSection
 										agent={record.agent}
 										fileAccessError={fileAccessError}

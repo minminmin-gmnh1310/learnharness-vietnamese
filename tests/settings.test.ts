@@ -19,7 +19,7 @@ import {
 
 describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
 	it("pins the owner-decided defaults", () => {
-		assert.equal(CURRENT_SETTINGS_VERSION, 1);
+		assert.equal(CURRENT_SETTINGS_VERSION, 2);
 		assert.deepEqual(FACTORY_SETTINGS.general, { autoUpdate: true, studyMode: "balanced" });
 		assert.deepEqual(FACTORY_SETTINGS.agent, { workerRequestConcurrency: 8 });
 		// wave 7 collapse: the master switch ONLY + the extraction-UX
@@ -68,7 +68,7 @@ describe("sanitizeUserSettings", () => {
 
 	it("round-trips a fully valid record field-for-field", () => {
 		const record = {
-			version: 1,
+			version: CURRENT_SETTINGS_VERSION,
 			general: { autoUpdate: false },
 			agent: {
 				models: {
@@ -83,6 +83,7 @@ describe("sanitizeUserSettings", () => {
 				strong: { model: { provider: "zai", id: "glm-5.3-flash" }, thinkingLevel: "low" },
 				cheap: { thinkingLevel: "medium" },
 			},
+			studyModels: { fast: { teaching: { provider: "openrouter", model: "meta/muse-ember-1.1:free", reasoningEffort: "minimal" } } },
 			appearance: {
 				theme: "catppuccin-latte",
 				background: "#ffffff",
