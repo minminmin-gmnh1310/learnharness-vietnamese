@@ -97,7 +97,7 @@ it("starts a Subject Graph sync, announces progress and warms both snapshots", a
 		assert.equal(button.disabled, false);
 		assert.match(dialog.querySelector('[role="status"]')?.textContent ?? "", /2 phiên, 1 tệp.*3 nút mới, 4 liên kết mới, 1 nút trùng đã gộp/);
 		assert.match(dialog.querySelector("details")?.textContent ?? "", /Không tìm thấy tệp/);
-		assert.deepEqual(calls, ["/api/subjects/sub_math/sync-graph", "/api/graph", "/api/graph/sources"]);
+		assert.deepEqual(calls, ["/api/subjects/sub_math/notebook", "/api/subjects/sub_math/sync-graph", "/api/graph", "/api/graph/sources"]);
 		assert.equal(graphSnapshots.peek()?.sessions.refreshed, "Phiên vừa trích xuất");
 		assert.deepEqual(sourceSnapshots.peek(), directory);
 	} finally { await f.close(); }

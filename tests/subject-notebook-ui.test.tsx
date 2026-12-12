@@ -1,0 +1,109 @@
+import React, { act } from "react";
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { SubjectNotebook } from "../components/subject-notebook.tsx";
+import type { CompiledSubjectNotebook, SubjectNotebookEntry, SubjectNotebookSnapshot } from "../src/core/subject-notebook.ts";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+
+(globalThis as Record<string, unknown>).React = React;
+const start = "2026-01-01T00:00:00.000Z";
+const later = "2026-01-02T00:00:00.000Z";
+const rawEntries: SubjectNotebookEntry[] = [
+	{ id: "e1", sessionId: "session_one", sessionTitle: "Bài đầu", sessionCreatedAt: start, timestamp: 1, sessionOrder: 1, title: "Kỳ vọng", markdown: "Dùng $E[X]$." },
+	{ id: "e2", sessionId: "session_two", sessionTitle: "Bài sau", sessionCreatedAt: later, timestamp: 2, sessionOrder: 1, title: "Phương sai", markdown: "Dùng $x^2$." },
+	{ id: "e3", sessionId: "session_two", sessionTitle: "Bài sau", sessionCreatedAt: later, timestamp: 3, sessionOrder: 2, title: "Độ lệch chuẩn", markdown: "Lấy căn bậc hai." },
+];
+const compiled: CompiledSubjectNotebook = {
+	compiledMarkdown: "## Phần 1: Bản biên soạn cũ", compiledAt: start,
+	sourceFingerprint: "initial", sourceEntryCount: 1,
+};
+
+for (const mode of ["fresh", "empty", "uncached", "stale"] as const) it(`Subject notebook on open: ${mode}`, async (t) => {
+	let count = 0;
+	let finish!: (value: Response) => void;
+	const pending = new Promise<Response>(resolve => { finish = resolve; });
+	const snapshot: SubjectNotebookSnapshot = { rawEntries: mode === "empty" ? [] : rawEntries, sourceFingerprint: "current",
+		savedCompiled: mode === "stale" ? compiled : mode === "fresh" ? { ...compiled, sourceFingerprint: "current" } : null };
+	const f = await mountPluginChrome({ activate() {} }, <SubjectNotebook subjectId="test" subjectName="Xác suất" />, {
+		fetch: async (input, init) => {
+			if (String(input).endsWith("/compile")) {
+				assert.equal(init?.method, "POST");
+				return ++count === 1 ? pending : Response.json({ compiled: { ...compiled, sourceFingerprint: "current", compiledMarkdown: "## Phần 1: Mới" } });
+			}
+			assert.equal(String(input), "/api/subjects/test/notebook");
+			return Response.json(snapshot);
+		},
+	});
+	const button = (label: string) => {
+		const found = [...f.document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes(label));
+		assert.ok(found, label);
+		return found;
+	};
+	try {
+		await f.click(button("Vở ghi môn học"));
+		assert.equal(count, mode === "stale" || mode === "uncached" ? 1 : 0);
+		if (mode === "empty") assert.match(f.document.body.textContent!, /chưa có ghi chú nào/);
+		if (mode === "fresh" || mode === "stale") assert.match(f.document.body.textContent!, /Bản biên soạn cũ/);
+		if (mode === "stale") {
+			assert.match(f.document.body.textContent!, /Đang tự động cập nhật/);
+			await f.click(button("Ghi chú gốc"));
+			assert.match(f.document.body.textContent!, /Độ lệch chuẩn[\s\S]*Phương sai[\s\S]*Kỳ vọng/);
+			assert.ok(f.document.querySelector('a[href="/chat/session_two"]'));
+			assert.ok(f.document.querySelector(".katex"));
+			await f.click(button("Theo bài học"));
+			assert.match(f.document.body.textContent!, /Bài sau[\s\S]*1\. Phương sai[\s\S]*2\. Độ lệch chuẩn[\s\S]*Kỳ vọng/);
+			const search = f.document.querySelector<HTMLInputElement>('input[aria-label="Tìm ghi chú"]')!;
+			await act(async () => {
+				search.value = "X^2";
+				search.dispatchEvent(new window.Event("input", { bubbles: true }));
+			});
+			assert.equal(f.document.querySelectorAll("article").length, 1);
+			assert.match(f.document.querySelector("article")!.textContent!, /Phương sai/);
+			assert.equal(f.document.querySelector<HTMLSelectElement>("select")?.options.length, 3);
+			let clipboard = "";
+			const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+			Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { clipboard = value; } } });
+			let download: Blob | undefined;
+			let file = "";
+			t.mock.method(URL, "createObjectURL", (blob: Blob) => { download = blob; return "blob:fixture"; });
+			t.mock.method(URL, "revokeObjectURL", () => {});
+			const createElement = f.document.createElement.bind(f.document);
+			const makeAnchor = t.mock.method(f.document, "createElement", (name: string) => {
+				const element = createElement(name);
+				if (name === "a") {
+					const anchor = element as HTMLAnchorElement;
+					anchor.click = () => { file = anchor.download; };
+				}
+				return element;
+			});
+			try {
+				await f.click(button("Sao chép ghi chú"));
+				assert.match(clipboard, /Phương sai[\s\S]*\$x\^2\$/);
+				await f.click(button("Sao chép tất cả"));
+				assert.match(clipboard, /Kỳ vọng[\s\S]*Phương sai[\s\S]*Độ lệch chuẩn/);
+				await f.click(button("Xuất .md"));
+				assert.equal(file, "xac-suat-vo-ghi-goc.md");
+				assert.equal(await download?.text(), clipboard);
+			} finally {
+				makeAnchor.mock.restore();
+				if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+				else Reflect.deleteProperty(navigator, "clipboard");
+			}
+			await f.click(button("Bản biên soạn"));
+			assert.equal(count, 1);
+		}
+		if (mode === "stale" || mode === "uncached") {
+			await act(async () => finish(Response.json({ error: "Model tạm thời không khả dụng." }, { status: 503 })));
+			assert.match(f.document.body.textContent!, /Model tạm thời không khả dụng/);
+			await f.click(button("Đóng"));
+			await f.click(button("Vở ghi môn học"));
+			assert.equal(count, 1);
+			await f.click(button("Thử lại"));
+			assert.equal(count, 2);
+			assert.match(f.document.body.textContent!, /Phần 1: Mới/);
+		}
+	} finally {
+		finish(Response.json({}));
+		await f.close();
+	}
+});

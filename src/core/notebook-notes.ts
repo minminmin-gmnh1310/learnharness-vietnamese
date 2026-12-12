@@ -52,23 +52,29 @@ export function collectSessionNotebookNotes(
 	messages: readonly LhMessage[],
 	read = extractNotebookNotes,
 ): NotebookNote[] {
-	const notes: NotebookNote[] = [];
+	return [...sessionNotebookOccurrences(messages, read)].map(({ note }) => note);
+}
+
+export function* sessionNotebookOccurrences(
+	messages: readonly LhMessage[],
+	read = extractNotebookNotes,
+) {
 	const failedOutputs = failedOutputCallIds(messages);
 	for (const message of messages) {
 		if (message.role !== "assistant") continue;
+		let index = 0;
 		for (const text of userFacingTextOf(genzshopVisibleContent(message), failedOutputs)) {
-			for (const note of read(text).notes) notes.push(note);
+			for (const note of read(text).notes) yield { note, messageId: message.id, timestamp: message.timestamp, index: index++ };
 		}
 	}
-	return notes;
 }
 
-function headingText(value: string): string {
+export function notebookHeadingText(value: string): string {
 	return value.trim().replace(/\s+/g, " ").replace(/[\\`*_#[\]<>&]/g, "\\$&");
 }
 
 export function formatNotebookNoteMarkdown(note: NotebookNote): string {
-	return `# ${headingText(note.title)}\n\n${note.markdown}\n`;
+	return `# ${notebookHeadingText(note.title)}\n\n${note.markdown}\n`;
 }
 
 export function compileSessionNotebookMarkdown({ sessionTitle, subjectName, notes, newestFirst = false }: {
@@ -77,9 +83,9 @@ export function compileSessionNotebookMarkdown({ sessionTitle, subjectName, note
 	notes: readonly NotebookNote[];
 	newestFirst?: boolean;
 }): string {
-	const sections = [`# Vở ghi: ${headingText(sessionTitle) || "Phiên học"}`];
-	if (subjectName?.trim()) sections.push(`**Môn học:** ${headingText(subjectName)}`);
-	const entries = notes.map((note, index) => `## ${index + 1}. ${headingText(note.title)}\n\n${note.markdown}`);
+	const sections = [`# Vở ghi: ${notebookHeadingText(sessionTitle) || "Phiên học"}`];
+	if (subjectName?.trim()) sections.push(`**Môn học:** ${notebookHeadingText(subjectName)}`);
+	const entries = notes.map((note, index) => `## ${index + 1}. ${notebookHeadingText(note.title)}\n\n${note.markdown}`);
 	sections.push(...(newestFirst ? entries.reverse() : entries));
 	return `${sections.join("\n\n")}\n`;
 }

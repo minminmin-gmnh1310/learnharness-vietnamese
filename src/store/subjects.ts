@@ -6,11 +6,13 @@ import type { SubjectStore } from "../core/ports.ts";
 import { isStudyMode } from "../core/settings.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { createFileCache } from "./file-cache.ts";
+import type { CompiledSubjectNotebook } from "../core/subject-notebook.ts";
 
 interface Ledger {
 	version: 1;
 	subjects: Subject[];
 	graphFingerprints?: Record<string, string>;
+	notebooks?: Record<string, CompiledSubjectNotebook>;
 }
 
 const cache = createFileCache<Ledger>();
@@ -52,6 +54,8 @@ function write(ledger: Ledger): void {
 export const subjectStore: SubjectStore & {
 	graphFingerprint(id: string): string | undefined;
 	saveGraphFingerprint(id: string, fingerprint: string): void;
+	readNotebook(id: string): CompiledSubjectNotebook | null;
+	saveNotebook(id: string, value: CompiledSubjectNotebook): void;
 } = {
 	list: () => structuredClone(read().subjects),
 	get: (id) => structuredClone(read().subjects.find((subject) => subject.id === id) ?? null),
@@ -69,7 +73,9 @@ export const subjectStore: SubjectStore & {
 		if (subjects.length === ledger.subjects.length) return false;
 		const graphFingerprints = { ...ledger.graphFingerprints };
 		delete graphFingerprints[id];
-		write({ ...ledger, subjects, graphFingerprints });
+		const notebooks = { ...ledger.notebooks };
+		delete notebooks[id];
+		write({ ...ledger, subjects, graphFingerprints, notebooks });
 		return true;
 	},
 	graphFingerprint(id) {
@@ -80,5 +86,16 @@ export const subjectStore: SubjectStore & {
 		const ledger = read();
 		if (!ledger.subjects.some((subject) => subject.id === id) || ledger.graphFingerprints?.[id] === fingerprint) return;
 		write({ ...ledger, graphFingerprints: { ...ledger.graphFingerprints, [id]: fingerprint } });
+	},
+	readNotebook(id) {
+		const value = read().notebooks?.[id];
+		return value && typeof value.compiledMarkdown === "string" && typeof value.compiledAt === "string"
+			&& typeof value.sourceFingerprint === "string" && Number.isSafeInteger(value.sourceEntryCount)
+			? structuredClone(value) : null;
+	},
+	saveNotebook(id, value) {
+		const ledger = read();
+		if (!ledger.subjects.some((subject) => subject.id === id)) throw new Error("Subject disappeared");
+		write({ ...ledger, notebooks: { ...ledger.notebooks, [id]: value } });
 	},
 };

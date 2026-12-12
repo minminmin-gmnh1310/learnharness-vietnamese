@@ -8,6 +8,7 @@ import { HostDialog } from "@/components/host-dialog";
 import { refreshGraphSnapshots } from "@/components/graph-snapshots";
 import { StudyModeSelect } from "@/components/study-mode-control";
 import { SubjectSourceList } from "@/components/subject-controls";
+import { SubjectNotebook } from "@/components/subject-notebook";
 import { deleteSubject, saveSubjectDraft } from "@/components/subject-snapshot";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -166,6 +167,7 @@ export function SubjectWorkspace({ subject, onClose, onStart }: {
 					)}
 					{subject && (
 						<div className="flex flex-wrap justify-between gap-2 border-t pt-2">
+							<SubjectNotebook key={subject.id} subjectId={subject.id} subjectName={subject.name} onOpenSource={onClose} />
 							<Button type="button" variant="outline" disabled={busy} onClick={() => { onClose(); onStart(subject.id); }}>Bắt đầu chat mới trong môn này</Button>
 							<Button type="button" variant="ghost" className="text-destructive" disabled={busy} onClick={() => { setError(""); setConfirmDelete(true); }}>Xóa môn học</Button>
 						</div>
