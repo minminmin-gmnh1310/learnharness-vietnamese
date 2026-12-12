@@ -27,7 +27,7 @@ import {
 import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
-import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
+import { isHomeRelativeFolder, parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
 import { DEFAULT_COMPACTION_THRESHOLD_TOKENS } from "../core/compaction-threshold.ts";
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
@@ -43,7 +43,7 @@ export function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 	const value = (agent as Record<string, unknown>).fileAccess;
 	if (value === undefined) return { ok: true, settings: { restricted: false, folders: [] } };
 	const parsed = parseFileAccessSettings(value);
-	if (!parsed.ok || parsed.settings.folders.some((folder) => folder !== "~" && !folder.startsWith("~/") && !path.isAbsolute(folder))) {
+	if (!parsed.ok || parsed.settings.folders.some((folder) => !isHomeRelativeFolder(folder) && !path.isAbsolute(folder))) {
 		return { ok: false, error: FILE_ACCESS_ERROR };
 	}
 	return parsed;

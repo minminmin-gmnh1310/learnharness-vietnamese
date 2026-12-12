@@ -68,8 +68,14 @@ export async function generateSubjectGuide(subject: Subject, entries: readonly S
 	return { markdown: text, modelLabel: `${provider}/${engine.model.id}` };
 }
 
+const globals = globalThis as typeof globalThis & { __lhSubjectNotebookCompiles?: Map<string, Promise<CompiledSubjectNotebook>> };
+const inFlight = globals.__lhSubjectNotebookCompiles ??= new Map();
+
+export function hasRunningSubjectNotebookCompile(): boolean {
+	return inFlight.size > 0;
+}
+
 export function createSubjectNotebookCompiler(generate = generateSubjectGuide) {
-	const inFlight = new Map<string, Promise<CompiledSubjectNotebook>>();
 	return async (id: string, force = false): Promise<CompiledSubjectNotebook> => {
 		const running = inFlight.get(id);
 		if (running) return running;

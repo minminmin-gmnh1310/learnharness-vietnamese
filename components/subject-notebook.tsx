@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { formatNotebookNoteMarkdown, subjectRawNotebookMarkdown, type CompiledSubjectNotebook, type SubjectNotebookEntry, type SubjectNotebookSnapshot } from "@/src/core";
 
 const unknownError = "Không tải được vở ghi môn học. Hãy thử lại.";
+const compileError = "Không biên soạn được vở ghi. Hãy thử lại.";
 
 async function loadNotebook(url: string, signal?: AbortSignal) {
 	const response = await fetch(url, { cache: "no-store", signal });
@@ -54,14 +55,22 @@ export function SubjectNotebook({ subjectId, subjectName, onOpenSource }: { subj
 		const previousError = failed.current.get(key);
 		if (!force && previousError) { setError(previousError); return; }
 		running.current = true;
+		failed.current.delete(key);
 		setCompiling(true);
 		setError("");
 		try {
 			const response = await fetch(`${url}/compile`, {
 				method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ force }),
 			});
-			const result = await response.json() as { error?: string; compiled?: CompiledSubjectNotebook };
-			if (!response.ok || !result.compiled) throw new Error(result.error || "Không biên soạn được vở ghi.");
+			const result = await response.json().catch(() => null) as { error?: string; compiled?: CompiledSubjectNotebook } | null;
+			if (!response.ok || !result?.compiled) {
+				const message = typeof result?.error === "string" && result.error.trim() ? result.error : compileError;
+				if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
+					failed.current.set(key, message);
+				}
+				setError(message);
+				return;
+			}
 			const compiled = result.compiled;
 			failed.current.delete(compiled.sourceFingerprint);
 			if (compiled.sourceFingerprint !== loadedFingerprint.current) {
@@ -78,10 +87,8 @@ export function SubjectNotebook({ subjectId, subjectName, onOpenSource }: { subj
 			} else {
 				setSnapshot(current => current?.sourceFingerprint === compiled.sourceFingerprint ? { ...current, savedCompiled: compiled } : current);
 			}
-		} catch (failure) {
-			const message = failure instanceof Error && failure.message !== "Failed to fetch" ? failure.message : "Không biên soạn được vở ghi. Hãy thử lại.";
-			failed.current.set(key, message);
-			setError(message);
+		} catch {
+			setError(compileError);
 		} finally {
 			running.current = false;
 			setCompiling(false);
@@ -167,8 +174,9 @@ function RawNotes({ entries, subjectName, filename, copy, onOpenSource }: {
 	const [session, setSession] = useState("");
 	const sessions = [...new Map(entries.map(entry => [entry.sessionId, entry])).values()]
 		.sort((a, b) => b.sessionCreatedAt.localeCompare(a.sessionCreatedAt) || a.sessionId.localeCompare(b.sessionId));
+	const activeSession = sessions.some(entry => entry.sessionId === session) ? session : "";
 	const needle = query.trim().normalize("NFC").toLocaleLowerCase("vi");
-	const visible = entries.filter(entry => (!session || entry.sessionId === session) &&
+	const visible = entries.filter(entry => (!activeSession || entry.sessionId === activeSession) &&
 		[entry.title, entry.markdown, entry.sessionTitle].some(value => value.normalize("NFC").toLocaleLowerCase("vi").includes(needle)));
 	const renderNote = (entry: SubjectNotebookEntry) => <article key={entry.id} className="space-y-2 rounded-lg border p-3">
 		<div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -188,7 +196,7 @@ function RawNotes({ entries, subjectName, filename, copy, onOpenSource }: {
 		</div>
 		<div className="flex flex-wrap gap-2">
 			<Input aria-label="Tìm ghi chú" className="min-w-40 flex-1" placeholder="Tìm công thức, khái niệm hoặc tên bài..." value={query} onInput={event => setQuery(event.currentTarget.value)} />
-			{sessions.length >= 2 && <select aria-label="Lọc theo đoạn chat" className="max-w-full rounded-md border bg-background px-2 text-sm" value={session} onChange={event => setSession(event.currentTarget.value)}>
+			{sessions.length >= 2 && <select aria-label="Lọc theo đoạn chat" className="max-w-full rounded-md border bg-background px-2 text-sm" value={activeSession} onChange={event => setSession(event.currentTarget.value)}>
 				<option value="">Tất cả đoạn chat</option>
 				{sessions.map(entry => <option key={entry.sessionId} value={entry.sessionId}>{entry.sessionTitle}</option>)}
 			</select>}

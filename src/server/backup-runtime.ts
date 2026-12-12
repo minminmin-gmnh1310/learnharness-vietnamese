@@ -9,6 +9,7 @@ import { hasRunningCompaction } from "./compaction.ts";
 import { hasRunningMistakeScan } from "./mistakes.ts";
 import { sideChats } from "./side-chat.ts";
 import { hasRunningSubjectSync } from "./subject-graph-sync.ts";
+import { hasRunningSubjectNotebookCompile } from "./subject-notebook.ts";
 import { hasRunningTurns } from "./turn-liveness.ts";
 
 const globals = globalThis as typeof globalThis & {
@@ -22,7 +23,7 @@ export const backups = globals.__elnopeBackup ??= createBackupService({
 	readSettings,
 	writeSettings,
 	busy: () => hasRunningTurns() || hasRunningJobs() || hasRunningExtraction() || hasRunningCompaction() ||
-		hasRunningMistakeScan() || hasRunningSubjectSync() || sideChats.hasRunningWork(),
+		hasRunningMistakeScan() || hasRunningSubjectSync() || hasRunningSubjectNotebookCompile() || sideChats.hasRunningWork(),
 	onRestore: () => {
 		emit("chats-changed", {});
 		emit("sources-changed", {});

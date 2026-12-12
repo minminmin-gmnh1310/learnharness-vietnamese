@@ -95,8 +95,6 @@ for (const mode of ["fresh", "empty", "uncached", "stale"] as const) it(`Subject
 		if (mode === "stale" || mode === "uncached") {
 			await act(async () => finish(Response.json({ error: "Model tạm thời không khả dụng." }, { status: 503 })));
 			assert.match(f.document.body.textContent!, /Model tạm thời không khả dụng/);
-			await f.click(button("Đóng"));
-			await f.click(button("Vở ghi môn học"));
 			assert.equal(count, 1);
 			await f.click(button("Thử lại"));
 			assert.equal(count, 2);
@@ -108,6 +106,39 @@ for (const mode of ["fresh", "empty", "uncached", "stale"] as const) it(`Subject
 	}
 });
 
+it("shows a Vietnamese error for non-JSON 503 and retries on the next open", async () => {
+	let attempts = 0;
+	const f = await mountPluginChrome({ activate() {} }, <SubjectNotebook subjectId="test" subjectName="Xác suất" />, {
+		fetch: async input => {
+			if (!String(input).endsWith("/compile")) {
+				return Response.json({ rawEntries, sourceFingerprint: "initial", savedCompiled: null });
+			}
+			if (++attempts === 1) return new Response("<html>Service Unavailable</html>", { status: 503 });
+			return Response.json({ compiled });
+		},
+	});
+	const button = (label: string) => {
+		const found = [...f.document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes(label));
+		assert.ok(found, label);
+		return found;
+	};
+	try {
+		await f.click(button("Vở ghi môn học"));
+		assert.equal(f.document.querySelector('[role="alert"]')?.textContent, "Không biên soạn được vở ghi. Hãy thử lại.");
+		assert.equal(attempts, 1);
+		await f.click(button("Ghi chú gốc"));
+		await f.click(button("Bản biên soạn"));
+		assert.equal(attempts, 1);
+		await f.click(button("Đóng"));
+		await f.click(button("Vở ghi môn học"));
+		assert.equal(attempts, 2);
+		assert.equal(f.document.querySelector('[role="alert"]'), null);
+		assert.match(f.document.body.textContent!, /Bản biên soạn cũ/);
+	} finally {
+		await f.close();
+	}
+});
+
 it("refetches a matching notebook snapshot when notes change during compilation", async () => {
 	let getCount = 0;
 	let finishCompile!: (response: Response) => void;
@@ -115,9 +146,10 @@ it("refetches a matching notebook snapshot when notes change during compilation"
 	const compileResponse = new Promise<Response>(resolve => { finishCompile = resolve; });
 	const freshResponse = new Promise<Response>(resolve => { finishRefresh = resolve; });
 	const oldSnapshot: SubjectNotebookSnapshot = {
-		rawEntries: rawEntries.slice(0, 1), sourceFingerprint: "before", savedCompiled: compiled,
+		rawEntries, sourceFingerprint: "before", savedCompiled: compiled,
 	};
-	const freshCompiled = { ...compiled, sourceFingerprint: "after", sourceEntryCount: 3, compiledMarkdown: "## Bản biên soạn mới" };
+	const freshEntries = rawEntries.slice(1);
+	const freshCompiled = { ...compiled, sourceFingerprint: "after", sourceEntryCount: 2, compiledMarkdown: "## Bản biên soạn mới" };
 	const f = await mountPluginChrome({ activate() {} }, <SubjectNotebook subjectId="test" subjectName="Xác suất" />, {
 		fetch: async input => {
 			if (String(input).endsWith("/compile")) return compileResponse;
@@ -134,13 +166,24 @@ it("refetches a matching notebook snapshot when notes change during compilation"
 		await act(async () => finishCompile(Response.json({ compiled: freshCompiled })));
 		assert.equal(getCount, 3);
 		assert.match(f.document.body.textContent!, /Bản biên soạn cũ/);
-		assert.equal(button("Ghi chú gốc").textContent, "Ghi chú gốc (1)");
-		await act(async () => finishRefresh(Response.json({ rawEntries, sourceFingerprint: "after", savedCompiled: freshCompiled })));
-		assert.match(f.document.body.textContent!, /Bản biên soạn mới/);
 		assert.equal(button("Ghi chú gốc").textContent, "Ghi chú gốc (3)");
 		await f.click(button("Ghi chú gốc"));
 		assert.equal(f.document.querySelectorAll("article").length, 3);
+		const filter = f.document.querySelector<HTMLSelectElement>('select[aria-label="Lọc theo đoạn chat"]')!;
+		await act(async () => {
+			const option = [...filter.options].find(option => option.value === "session_one")!;
+			option.selected = true;
+			filter.dispatchEvent(new window.Event("change", { bubbles: true }));
+		});
+		assert.equal(f.document.querySelectorAll("article").length, 1);
+		assert.match(f.document.querySelector("article")!.textContent!, /Kỳ vọng/);
+		await act(async () => finishRefresh(Response.json({ rawEntries: freshEntries, sourceFingerprint: "after", savedCompiled: freshCompiled })));
+		assert.equal(button("Ghi chú gốc").textContent, "Ghi chú gốc (2)");
+		assert.equal(f.document.querySelector('select[aria-label="Lọc theo đoạn chat"]'), null);
+		assert.equal(f.document.querySelectorAll("article").length, 2);
 		assert.match(f.document.body.textContent!, /Độ lệch chuẩn/);
+		await f.click(button("Bản biên soạn"));
+		assert.match(f.document.body.textContent!, /Bản biên soạn mới/);
 	} finally {
 		finishCompile(Response.json({}));
 		finishRefresh(Response.json({}));

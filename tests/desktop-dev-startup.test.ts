@@ -1,11 +1,12 @@
 /** Dev shell readiness and the REAL main-process boot path, without a display. */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempDisposableSync, promises, readFileSync } from "node:fs";
 import * as http from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
-import { dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -105,36 +106,54 @@ describe("development server readiness", () => {
 	});
 });
 
-function boot() {
+function boot(dataDir?: string) {
 	let ready!: () => void, fail!: (error: Error) => void;
 	const readiness = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });
 	const windows: string[] = [], exits: number[] = [], logs: string[] = [], probes: { url: string; signal: AbortSignal }[] = [];
+	const menu = new Map<string, () => void>();
+	const requests = new Map<string, (event: unknown) => Promise<unknown>>();
+	const opened: string[] = [];
+	const allWindows: FakeWindow[] = [];
+	let focused: FakeWindow | null = null;
 	const app = Object.assign(new EventEmitter(), {
 		setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false,
 		quit() {}, whenReady: async () => {}, exit: (code: number) => exits.push(code), isPackaged: false,
 	});
 	class FakeWindow extends EventEmitter {
-		webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, send() {}, getZoomFactor: () => 1 });
+		zoom = 1;
+		webContents = Object.assign(new EventEmitter(), {
+			mainFrame: { url: "http://localhost:3000" }, setWindowOpenHandler() {}, send() {},
+			getZoomFactor: () => this.zoom, setZoomFactor: (factor: number) => { this.zoom = factor; },
+		});
+		constructor() { super(); allWindows.push(this); }
+		static getFocusedWindow() { return focused; }
+		static getAllWindows() { return allWindows; }
+		static fromWebContents(sender: unknown) { return allWindows.find(win => win.webContents === sender); }
 		loadURL(url: string) { windows.push(url); }
 	}
 	const electron = {
-		app, BrowserWindow: FakeWindow, nativeTheme: { themeSource: "system" }, ipcMain: Object.assign(new EventEmitter(), { handle() {} }),
-		Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
+		app, BrowserWindow: FakeWindow, nativeTheme: { themeSource: "system" },
+		ipcMain: Object.assign(new EventEmitter(), { handle: (channel: string, handler: (event: unknown) => Promise<unknown>) => requests.set(channel, handler) }),
+		Menu: { buildFromTemplate(template: { submenu?: { label?: string; click?: () => void }[] }[]) {
+			for (const item of template.flatMap(item => item.submenu ?? [])) if (item.label && item.click) menu.set(item.label, item.click);
+		}, setApplicationMenu() {} },
+		shell: { async openPath(folder: string) { assert.ok(existsSync(folder)); opened.push(folder); return ""; } },
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 	};
 	const context = {
-		require: (id: string) => id === "electron" ? electron : id === "node:fs" ? { mkdirSync() {}, appendFileSync() {} }
+		require: (id: string) => id === "electron" ? electron : id === "node:fs" ? { mkdirSync() {}, appendFileSync() {}, promises }
 			: id === "./appearance-chrome.cjs" ? { ...mainRequire(id), readAppearance: () => ({ mode: "dark", background: "#141414" }) }
 			: id === "./dev-server-readiness.cjs" ? { waitForDevServer: (url: string, { signal }: { signal: AbortSignal }) => {
 				probes.push({ url, signal }); signal.addEventListener("abort", () => fail(signal.reason), { once: true }); return readiness;
 			} } : mainRequire(id),
-		process: Object.assign(new EventEmitter(), { platform: "darwin", argv: [], env: { LH_DEV_URL: "http://localhost:3000" } }),
-		__dirname: dirname(mainFile), AbortController,
+		process: Object.assign(new EventEmitter(), { platform: "darwin", argv: [], env: { LH_DEV_URL: "http://localhost:3000", LH_DATA_DIR: dataDir } }),
+		__dirname: dirname(mainFile), AbortController, URL,
 		console: { log: (line: string) => logs.push(line) },
 	};
 	runInNewContext(mainSource, context, { filename: mainFile });
 	const done = runInNewContext("main()", context) as Promise<void>;
-	return { app, windows, exits, logs, probes, ready, fail, done };
+	return { app, windows, exits, logs, probes, ready, fail, done, allWindows, opened, menu, requests,
+		focus: (win: FakeWindow | null) => { focused = win; }, newWindow: () => new FakeWindow() };
 }
 
 describe("real Electron main dev startup wiring", () => {
@@ -162,5 +181,36 @@ describe("real Electron main dev startup wiring", () => {
 		const f = boot(); await delay(0); assert.equal(f.probes.length, 1);
 		f.ready(); f.app.emit("before-quit"); await f.done;
 		assert.deepEqual(f.windows, []); assert.deepEqual(f.exits, []);
+	});
+	it("creates the missing Plugins folder only for a trusted window", async () => {
+		using temp = mkdtempDisposableSync(join(tmpdir(), "lh-test-plugins-folder-"));
+		const f = boot(temp.path);
+		await delay(0); f.ready(); await f.done;
+		const folder = join(temp.path, "plugins");
+		const open = f.requests.get("lh:plugins:open-folder")!;
+		const sender = f.allWindows[0]!.webContents;
+		assert.equal(existsSync(folder), false);
+		await assert.rejects(open({ sender, senderFrame: { url: sender.mainFrame.url } }), /Untrusted desktop request/);
+		assert.equal(existsSync(folder), false);
+		await open({ sender, senderFrame: sender.mainFrame });
+		assert.ok((await promises.lstat(folder)).isDirectory());
+		assert.deepEqual(f.opened, [folder]);
+	});
+	it("applies zoom to the focused window, falls back to the first, and does nothing with no windows", async () => {
+		const f = boot();
+		await delay(0); f.ready(); await f.done;
+		const first = f.allWindows[0]!, focused = f.newWindow();
+		const actual = f.menu.get("Actual Size")!, up = f.menu.get("Zoom In")!, down = f.menu.get("Zoom Out")!;
+		f.focus(focused);
+		up();
+		assert.ok(focused.zoom > 1);
+		assert.equal(first.zoom, 1);
+		actual();
+		assert.equal(focused.zoom, 1);
+		f.focus(null);
+		down();
+		assert.ok(first.zoom < 1);
+		f.allWindows.splice(0);
+		for (const action of [actual, up, down]) assert.doesNotThrow(action);
 	});
 });

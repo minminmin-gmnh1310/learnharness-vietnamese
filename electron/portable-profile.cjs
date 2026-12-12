@@ -24,4 +24,50 @@ function readPortableProfile(executable) {
 	};
 }
 
-module.exports = { readPortableProfile };
+const browserProfileAge = 24 * 60 * 60 * 1000;
+
+function createBrowserServiceProfile(temp) {
+	return fs.mkdtempSync(path.join(temp, `browser-service-p${process.pid}-`));
+}
+
+function removeBrowserServiceProfile(profile) {
+	try {
+		const stat = fs.lstatSync(profile);
+		const resolved = fs.realpathSync.native(profile);
+		const temp = fs.realpathSync.native(path.dirname(profile));
+		if (!stat.isDirectory() || stat.isSymbolicLink() || path.dirname(resolved) !== temp) return;
+		fs.rmSync(resolved, { recursive: true, force: true });
+	} catch {
+		// Chromium can still hold Windows file handles during shutdown.
+	}
+}
+
+function browserServiceMayBeRunning(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return error.code !== "ESRCH";
+	}
+}
+
+async function sweepBrowserServiceProfiles(temp, now = Date.now()) {
+	const root = await fs.promises.realpath(temp).catch(() => null);
+	if (!root) return;
+	const entries = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => []);
+	for (const entry of entries) {
+		const match = /^browser-service-(?:p([1-9]\d*)-)?[a-z0-9]{6}$/i.exec(entry.name);
+		if (!entry.isDirectory() || !match) continue;
+		const profile = path.join(root, entry.name);
+		try {
+			const stat = await fs.promises.lstat(profile);
+			if (!stat.isDirectory() || stat.isSymbolicLink() || now - stat.mtimeMs < browserProfileAge) continue;
+			if (match[1] && browserServiceMayBeRunning(Number(match[1]))) continue;
+			await fs.promises.rm(profile, { recursive: true, force: true });
+		} catch {
+			// Locked profiles can be retried on a later launch.
+		}
+	}
+}
+
+module.exports = { readPortableProfile, createBrowserServiceProfile, removeBrowserServiceProfile, sweepBrowserServiceProfiles };

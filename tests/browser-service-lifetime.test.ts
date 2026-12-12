@@ -1,9 +1,10 @@
 /** Execute the real helper entry with fake Electron; no display or user profile. */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, it } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
@@ -14,6 +15,34 @@ import { stopBrowserService } from "../scripts/smoke-demo-runtime.mjs";
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
 const mainSource = readFileSync(mainFile, "utf8");
 const requireMain = createRequire(mainFile);
+const { createBrowserServiceProfile, removeBrowserServiceProfile, sweepBrowserServiceProfiles } = requireMain("./portable-profile.cjs");
+
+it("removes a helper profile on cleanup and sweeps only old unowned profile directories", async () => {
+	using temp = mkdtempDisposableSync(join(tmpdir(), "lh-test-browser-profiles-"));
+	const root = join(temp.path, "tmp");
+	mkdirSync(root);
+	const active = createBrowserServiceProfile(root) as string;
+	assert.ok(basename(active).startsWith("browser-service-p" + process.pid + "-"));
+	const directory = (name: string) => { const target = join(root, name); mkdirSync(target); return target; };
+	const legacy = directory("browser-service-Legacy");
+	const fresh = directory("browser-service-New123");
+	const unrelated = directory("audit-build");
+	const external = join(temp.path, "profile");
+	mkdirSync(external);
+	writeFileSync(join(external, "sentinel"), "outside tmp");
+	const link = join(root, "browser-service-Link12");
+	symlinkSync(external, link, process.platform === "win32" ? "junction" : "dir");
+	const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+	for (const folder of [active, legacy, unrelated]) utimesSync(folder, old, old);
+	await sweepBrowserServiceProfiles(root);
+	assert.equal(existsSync(legacy), false);
+	for (const kept of [active, fresh, unrelated, link, join(external, "sentinel")]) assert.ok(existsSync(kept), kept);
+	removeBrowserServiceProfile(link);
+	assert.ok(existsSync(join(external, "sentinel")));
+	removeBrowserServiceProfile(active);
+	assert.equal(existsSync(active), false);
+	assert.doesNotThrow(() => removeBrowserServiceProfile(active));
+});
 
 function helperFixture(connected = true, channel = true) {
 	let allowAppReady!: () => void;

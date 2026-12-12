@@ -33,7 +33,7 @@ const { attachSubscriptionChild, subscriptionControl } = require("./subscription
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
-const { readPortableProfile } = require("./portable-profile.cjs");
+const { readPortableProfile, createBrowserServiceProfile, removeBrowserServiceProfile, sweepBrowserServiceProfiles } = require("./portable-profile.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -60,7 +60,12 @@ if (portable) {
 	process.env.TEMP = portable.temp;
 	process.env.TMP = portable.temp;
 	// The render helper is a second Chromium instance with its own cache.
-	const profile = browserService ? fs.mkdtempSync(path.join(portable.temp, "browser-service-")) : portable.profile;
+	const profile = browserService ? createBrowserServiceProfile(portable.temp) : portable.profile;
+	if (browserService) {
+		const cleanUpProfile = () => removeBrowserServiceProfile(profile);
+		app.once("will-quit", cleanUpProfile);
+		process.once("exit", cleanUpProfile);
+	}
 	const cache = path.join(profile, "chromium");
 	const crashDumps = path.join(profile, "crash-dumps");
 	for (const directory of [cache, crashDumps]) fs.mkdirSync(directory, { recursive: true });
@@ -152,6 +157,7 @@ if (browserService) {
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
 	} else {
+		if (portable) void sweepBrowserServiceProfiles(portable.temp);
 		app.on("second-instance", () => {
 			const win = BrowserWindow.getAllWindows()[0];
 			if (win) {
@@ -650,6 +656,11 @@ function applyZoom(win, factor) {
 /** macOS needs an application menu with the Edit roles — without one,
  *  Cmd+C/V/A do nothing in the renderer. Everything else stays minimal. */
 function installMenu() {
+	const forActiveWindow = (action) => () => {
+		const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+		if (!win) return;
+		action(win);
+	};
 	const template = [
 		{
 			label: app.name,
@@ -678,17 +689,17 @@ function installMenu() {
 				{
 					label: "Actual Size",
 					accelerator: "CommandOrControl+0",
-					click: () => applyZoom(BrowserWindow.getAllWindows()[0], 1),
+					click: forActiveWindow((win) => applyZoom(win, 1)),
 				},
 				{
 					label: "Zoom In",
 					accelerator: "CommandOrControl+Plus",
-					click: () => zoomStep(BrowserWindow.getAllWindows()[0], +1),
+					click: forActiveWindow((win) => zoomStep(win, +1)),
 				},
 				{
 					label: "Zoom Out",
 					accelerator: "CommandOrControl+-",
-					click: () => zoomStep(BrowserWindow.getAllWindows()[0], -1),
+					click: forActiveWindow((win) => zoomStep(win, -1)),
 				},
 				{ type: "separator" },
 				{ role: "togglefullscreen" },
@@ -812,6 +823,7 @@ async function main() {
 	ipcMain.handle("lh:plugins:open-folder", async (event) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
 		const folder = path.join(dataDir, "plugins");
+		await fs.promises.mkdir(folder, { recursive: true });
 		if (!(await fs.promises.lstat(folder)).isDirectory() || await shell.openPath(folder)) throw new Error("Could not open the plugins folder.");
 	});
 

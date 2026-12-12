@@ -35,7 +35,7 @@ import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
 import { isGraphExtractionLanguage, isNotesExtractionConcurrency, isOpenRouterMaxOutputTokens, isStudyMode, normalizeBaseUrl, OPENROUTER_MAX_OUTPUT_TOKENS, sanitizeDictationSettings } from "../core/settings.ts";
 import { STUDY_AGENT_ROLES, STUDY_MODES, isStudyModelSlot, type StudyModelsSettings } from "../core/settings.ts";
-import { parseFileAccessSettings } from "../core/file-access.ts";
+import { isHomeRelativeFolder, parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
 export type SettingsBodyResult<T> =
@@ -267,8 +267,8 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 	if (raw.fileAccess !== undefined) {
 		const parsed = parseFileAccessSettings(raw.fileAccess);
 		if (!parsed.ok) return parsed;
-		if (parsed.settings.folders.some((folder) => folder !== "~" && !folder.startsWith("~/") && !path.isAbsolute(folder))) {
-			return { ok: false, error: "fileAccess.folders must be absolute on the server filesystem (or start with ~/)" };
+		if (parsed.settings.folders.some((folder) => !isHomeRelativeFolder(folder) && !path.isAbsolute(folder))) {
+			return { ok: false, error: "fileAccess.folders must be absolute on the server filesystem or relative to the home folder" };
 		}
 		settings.fileAccess = parsed.settings;
 	}

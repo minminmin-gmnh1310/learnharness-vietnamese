@@ -101,6 +101,14 @@ describe("strict persisted file-access policy", () => {
 });
 
 describe("settings HTTP and safe repair", () => {
+	it("accepts both home separators through the API and expands Windows home-relative paths from disk", async () => {
+		const fileAccess = { restricted: true, folders: ["~\\Study", "~\\Documents\\Notes", "~/Study"] };
+		assert.equal((await put("agent", { fileAccess })).status, 200);
+		assert.deepEqual(readFileAccessSettings(), { ok: true, settings: fileAccess });
+		assert.deepEqual(fileAccessPolicy().folders, [a, path.join(home, "Documents", "Notes"), a]);
+		assert.equal(resolveSourcePath(path.join(a, "notes.md")), path.join(a, "notes.md"));
+		assert.throws(() => resolveSourcePath(path.join(b, "notes.md")), /allowed folders/);
+	});
 	it("section writes preserve policy, toggle OFF retains roots, and ON+empty blocks", async () => {
 		assert.equal((await put("agent", { tools: { pdf: false }, fileAccess: { restricted: true, folders: [a, b] } })).status, 200);
 		assert.equal((await put("appearance", { theme: "catppuccin-mocha" })).status, 200);

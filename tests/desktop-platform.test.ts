@@ -139,7 +139,9 @@ describe("desktop appearance boot and IPC", () => {
 					ipcMain: { handle: (name: string, fn: (event: unknown, value?: unknown) => Promise<void>) => invokes.set(name, fn), on: (name: string, fn: (event: unknown, value: unknown) => void) => handlers.set(name, fn) },
 					session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 				};
-				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {}, promises: { lstat: async () => ({ isDirectory: () => isDirectory }) } };
+				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {}, promises: {
+					mkdir: async () => {}, lstat: async () => ({ isDirectory: () => isDirectory }),
+				} };
 				if (id === "./appearance-chrome.cjs") return { ...chrome, readAppearance: (directory: string) => {
 					bootDirectory = directory; return { mode: "light", background: "#faf9f5" };
 				} };

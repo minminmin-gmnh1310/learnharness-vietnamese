@@ -5,10 +5,14 @@ export interface FileAccessSettings {
 	folders: string[];
 }
 
+export function isHomeRelativeFolder(folder: string): boolean {
+	return folder === "~" || /^~[\\/]/.test(folder);
+}
+
 /** Portable syntax for the editor/parser. The server additionally checks
  * whether a path is absolute on ITS filesystem before enforcing it. */
 export function isFileAccessFolder(folder: string): boolean {
-	return !folder.includes("\0") && (folder === "~" || folder.startsWith("~/") || folder.startsWith("/") || /^[A-Za-z]:[\\/]/.test(folder) || folder.startsWith("\\\\"));
+	return !folder.includes("\0") && (isHomeRelativeFolder(folder) || folder.startsWith("/") || /^[A-Za-z]:[\\/]/.test(folder) || folder.startsWith("\\\\"));
 }
 
 export type FileAccessSettingsResult =
@@ -32,7 +36,7 @@ export function parseFileAccessSettings(raw: unknown): FileAccessSettingsResult 
 	const folders: string[] = [];
 	for (const entry of (value.folders ?? []) as unknown[]) {
 		if (typeof entry !== "string" || !isFileAccessFolder(entry.trim())) {
-			return { ok: false, error: "fileAccess.folders entries must be absolute paths (or start with ~/), without NUL characters" };
+			return { ok: false, error: "fileAccess.folders entries must be absolute or home-relative paths, without NUL characters" };
 		}
 		const folder = entry.trim();
 		if (!folders.includes(folder)) folders.push(folder);

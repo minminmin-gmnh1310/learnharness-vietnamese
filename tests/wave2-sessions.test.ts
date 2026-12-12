@@ -71,7 +71,7 @@ test("titles require the opening exchange and claim only once across concurrent 
 	assert.equal(stores.chatStore.getChat(id)?.titleSource, "auto");
 });
 
-test("manual renames win during generation and provider failure or ChatGPT keeps the fallback", async () => {
+test("manual renames win during generation and a failed attempt keeps the fallback", async () => {
 	const id = await ordinary();
 	await autoTitleSession(id, () => engine, async () => {
 		stores.chatStore.renameChat(id, "Tựa đề của mình");
@@ -85,9 +85,21 @@ test("manual renames win during generation and provider failure or ChatGPT keeps
 	await autoTitleSession(failed, () => engine, async () => { calls++; return "Phân loại bằng Bayes"; });
 	assert.equal(calls, 0);
 	assert.equal(stores.chatStore.getChat(failed)?.title, "Mình muốn học về Bayes");
-	const blocked = await ordinary();
-	await autoTitleSession(blocked, () => ({ ...engine, model: { ...engine.model, provider: "chatgpt" } }),
-		async () => { calls++; return "Phân loại bằng Bayes"; });
-	assert.equal(calls, 0);
-	assert.equal(stores.chatStore.getChat(blocked)?.titleSource, "attempted");
+});
+
+test("auto-title waits to claim until a non-ChatGPT engine is available", async (t) => {
+	const id = await ordinary();
+	const claim = t.mock.method(stores.chatStore, "claimAutoTitle");
+	const before = stores.chatStore.getChat(id);
+	const generate = t.mock.fn(async () => "Phân loại bằng Bayes");
+	await autoTitleSession(id, () => undefined, generate);
+	await autoTitleSession(id, () => ({ ...engine, model: { ...engine.model, provider: "chatgpt" } }), generate);
+	assert.deepEqual(stores.chatStore.getChat(id), before);
+	assert.equal(claim.mock.callCount(), 0);
+	assert.equal(generate.mock.callCount(), 0);
+	await autoTitleSession(id, () => engine, generate);
+	assert.equal(claim.mock.callCount(), 1);
+	assert.equal(generate.mock.callCount(), 1);
+	assert.equal(stores.chatStore.getChat(id)?.titleSource, "auto");
+	assert.equal(stores.chatStore.getChat(id)?.title, "Phân loại bằng Bayes");
 });

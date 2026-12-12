@@ -16,6 +16,8 @@ const { captureBackupData } = await import("../src/server/backup-data.ts");
 const { GET } = await import("../app/api/subjects/[id]/notebook/route.ts");
 const { POST } = await import("../app/api/subjects/[id]/notebook/compile/route.ts");
 const { subjectRawNotebookMarkdown } = await import("../src/core/subject-notebook.ts");
+const { hasRunningSubjectNotebookCompile } = await import("../src/server/subject-notebook.ts");
+const { backups } = await import("../src/server/backup-runtime.ts");
 
 it("aggregates active sessions, recovers GenZ notes and recompiles atomically on changed fingerprints", async () => {
 	const now = new Date().toISOString();
@@ -73,14 +75,21 @@ it("aggregates active sessions, recovers GenZ notes and recompiles atomically on
 	const compiling = post();
 	await started;
 	const duplicate = post(true);
-	assert.equal((await get()).savedCompiled, null);
-	release();
+	try {
+		assert.equal((await get()).savedCompiled, null);
+		assert.equal(hasRunningSubjectNotebookCompile(), true);
+		await assert.rejects(backups.restore(Buffer.alloc(0)), { status: 409 });
+	} finally {
+		release();
+	}
 	const firstResponse = await compiling;
 	assert.equal(firstResponse.status, 200);
 	const compiled = (await firstResponse.json()).compiled;
 	const secondResponse = await duplicate;
 	assert.equal(secondResponse.status, 200);
 	assert.deepEqual((await secondResponse.json()).compiled, compiled);
+	assert.equal(hasRunningSubjectNotebookCompile(), false);
+	await assert.rejects(backups.restore(Buffer.alloc(0)), /Tệp ZIP không phải bản sao lưu Elnope/);
 	assert.equal(calls, 1);
 	assert.equal(compiled.sourceEntryCount, 2);
 	assert.equal(compiled.modelLabel, `${model.provider}/${model.id}`);
@@ -92,6 +101,7 @@ it("aggregates active sessions, recovers GenZ notes and recompiles atomically on
 	chatStore.saveMessages(first.id, [initial, msg("Ghi chú mới", 6)]);
 	assert.notEqual((await get()).sourceFingerprint, compiled.sourceFingerprint);
 	assert.equal((await post()).status, 502);
+	assert.equal(hasRunningSubjectNotebookCompile(), false);
 	assert.equal(calls, 2);
 	assert.deepEqual((await get()).savedCompiled, compiled);
 });

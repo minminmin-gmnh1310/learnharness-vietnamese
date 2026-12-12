@@ -37,9 +37,10 @@ export async function autoTitleSession(
 		const question = userFacingTextOf(first.content).join("\n").slice(0, 1200);
 		const reply = chat.messages.slice(opening + 1).find((message) => message.role === "assistant"
 			&& message.stopReason !== "aborted" && message.stopReason !== "error" && message.stopReason !== "length");
-		if (!reply || !question || !stores.chatStore.claimAutoTitle(chatId)) return;
+		if (!reply || !question) return;
 		const engine = resolveEngine();
 		if (!engine || engine.model.provider === "chatgpt") return;
+		if (!stores.chatStore.claimAutoTitle(chatId)) return;
 		const answer = userFacingTextOf(reply.content).join("\n").slice(0, 1000);
 		const signal = AbortSignal.timeout(10_000);
 		const boundedEngine: PiEngine = { ...engine, level: "off",
