@@ -8,6 +8,7 @@ import { hasRunningAutoTitle } from "./auto-title.ts";
 import { createBackupService } from "./backup.ts";
 import { hasRunningCompaction } from "./compaction.ts";
 import { hasRunningMistakeScan } from "./mistakes.ts";
+import { hasRunningMistakeReview, invalidateMistakeReview } from "./mistake-review.ts";
 import { sideChats } from "./side-chat.ts";
 import { hasRunningSubjectSync } from "./subject-graph-sync.ts";
 import { hasRunningSubjectNotebookCompile } from "./subject-notebook.ts";
@@ -24,9 +25,10 @@ export const backups = globals.__elnopeBackup ??= createBackupService({
 	readSettings,
 	writeSettings,
 	busy: () => hasRunningTurns() || hasRunningJobs() || hasRunningExtraction() || hasRunningCompaction() ||
-		hasRunningMistakeScan() || hasRunningSubjectSync() || hasRunningSubjectNotebookCompile() ||
+		hasRunningMistakeScan() || hasRunningMistakeReview() || hasRunningSubjectSync() || hasRunningSubjectNotebookCompile() ||
 		hasRunningAutoTitle() || sideChats.hasRunningWork(),
 	onRestore: () => {
+		invalidateMistakeReview();
 		emit("chats-changed", {});
 		emit("sources-changed", {});
 		emit("mistakes-changed", {});

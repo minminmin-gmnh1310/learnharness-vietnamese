@@ -55,6 +55,7 @@ export { fileAccessConfigurationError } from "./file-access.ts";
 export { resolveSubjectAssignment, saveSubject } from "./subjects.ts";
 export { syncSubjectGraph } from "./subject-graph-sync.ts";
 export { mistakeList, parseMistakePatch, resolveMistakeDrill } from "./mistakes.ts";
+export { createMistakeReview, gradeMistakeReview, MistakeReviewError } from "./mistake-review.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";
 export * from "./dismissal-park.ts";

@@ -20,6 +20,12 @@ export interface Mistake {
 	repeatCount: number;
 	createdAt: string;
 	updatedAt: string;
+	review?: {
+		attempts: number;
+		passed: boolean;
+		questionHash: string;
+		numberSignature: string;
+	};
 }
 
 export type MistakeFinding = Pick<Mistake, "coreGap" | "rule" | "topic" | "verdict" | "errorType">;
@@ -33,4 +39,16 @@ export interface MistakeListItem extends Mistake {
 export interface MistakesSnapshot {
 	mistakes: MistakeListItem[];
 	counts: { open: number; resolved: number; openBySubject: Record<string, number> };
+}
+
+export interface MistakeReviewQuestion {
+	id: string;
+	question: string;
+	options: string[];
+}
+
+export interface MistakeReviewResult {
+	passed: boolean;
+	correctIndex: number;
+	explanation: string;
 }

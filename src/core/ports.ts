@@ -107,9 +107,11 @@ export interface ChatStore {
 /** A scan result and its checkpoint commit together, including scans with no mistake. */
 export interface MistakeStore {
 	list(): Mistake[];
+	get(id: string): Mistake | null;
 	scanned(): ReadonlySet<string>;
 	recordScan(entries: readonly { fingerprint: string; mistake?: Mistake }[]): number;
 	update(id: string, patch: MistakePatch): Mistake | null;
+	recordReview(id: string, result: Omit<NonNullable<Mistake["review"]>, "attempts">): Mistake | null;
 	delete(id: string): boolean;
 }
 

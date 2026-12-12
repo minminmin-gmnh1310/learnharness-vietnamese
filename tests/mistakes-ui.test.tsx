@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { MistakesScreen } from "../components/mistakes-screen.tsx";
-import { readOpeningPrompt } from "../components/opening-prompt.ts";
 import type { MistakeListItem, MistakesSnapshot, Subject } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
@@ -28,12 +27,14 @@ const original: readonly MistakeListItem[] = [
 	{ ...item, id: "unassigned", subjectId: null, question: "Xác định số nguyên." },
 ];
 
-async function fixture() {
+async function fixture({ failGeneration = false, holdMistake, failGrade = false }: { failGeneration?: boolean; holdMistake?: string; failGrade?: boolean } = {}) {
 	const pushed: string[] = [];
 	const drills: unknown[] = [];
 	const requests: string[] = [];
 	const patches: unknown[] = [];
 	const deleted: string[] = [];
+	const answers: Array<{ id: string; selection: number }> = [];
+	let cancelled = 0;
 	const router = { bfcacheId: "mistakes", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, replace() {}, async prefetch() {},
 		push(href: string) { pushed.push(href); } };
 	const rows = new Map(original.map((row) => [row.id, { ...row }]));
@@ -49,28 +50,28 @@ async function fixture() {
 	const mounted = await mountPluginChrome({ activate() {} },
 		<AppRouterContext.Provider value={router}><MistakesScreen initialConfigured /></AppRouterContext.Provider>, {
 			pathname: "/mistakes",
-			prepareDom() {
-				const saved = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
-				const entries = new Map<string, string>();
-				Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
-					getItem: (key: string) => entries.get(key),
-					setItem: (key: string, value: string) => entries.set(key, value),
-					removeItem: (key: string) => entries.delete(key),
-				} });
-				return () => {
-					if (saved) Object.defineProperty(globalThis, "sessionStorage", saved);
-					else Reflect.deleteProperty(globalThis, "sessionStorage");
-				};
-			},
 			fetch: async (input, init) => {
 				const url = String(input);
 				requests.push(url);
 				if (url === "/api/subjects") return Response.json({ subjects: [math, physics] });
 				if (url === "/api/mistakes") return Response.json(snapshot());
 				if (url === "/api/mistakes/scan") return new Promise<Response>((resolve) => { finishScan = resolve; });
-				if (url === "/api/chats" && init?.method === "POST") {
-					drills.push(JSON.parse(String(init.body)));
-					return Response.json({ id: `drill_${drills.length}` });
+				if (url === "/api/mistakes/drill" && init?.method === "POST") {
+					const body = JSON.parse(String(init.body)) as { mistakeId: string; revisit: boolean };
+					drills.push(body);
+					if (failGeneration) { failGeneration = false; return new Response("<html>Bad Gateway</html>", { status: 502 }); }
+					if (body.mistakeId === holdMistake) return new Promise<Response>((_resolve, reject) => {
+						init.signal?.addEventListener("abort", () => { cancelled++; reject(init.signal?.reason); }, { once: true });
+					});
+					return Response.json({ id: body.mistakeId, question: "Câu ôn mới", options: ["Một", "Hai", "Ba", "Bốn"] });
+				}
+				if (url === "/api/mistakes/drill" && init?.method === "PUT") {
+					const body = JSON.parse(String(init.body)) as { id: string; selection: number };
+					answers.push(body);
+					if (failGrade) { failGrade = false; return new Response(null, { status: 502 }); }
+					const passed = body.selection === 0;
+					rows.get(body.id)!.status = passed ? "resolved" : "open";
+					return Response.json({ passed, correctIndex: 0, explanation: "Giải thích bằng tiếng Việt." });
 				}
 				if (url.startsWith("/api/mistakes/") && init?.method === "PATCH") {
 					const row = rows.get(url.split("/").at(-1)!)!;
@@ -89,7 +90,8 @@ async function fixture() {
 			},
 		});
 	return {
-		...mounted, pushed, drills, patches, requests, deleted,
+		...mounted, pushed, drills, patches, requests, deleted, answers, rows,
+		get cancelled() { return cancelled; },
 		completeScan(created: number) {
 			assert.ok(finishScan);
 			finishScan(Response.json({ created }));
@@ -147,16 +149,23 @@ test("an expanded card renders three Markdown blocks, a source link and a workin
 	} finally { await f.close(); }
 });
 
-test("single and bulk actions hand off fast Practice with exactly the selected mistake IDs", async () => {
-	const f = await fixture();
+test("all open, subject and individual drills stay on /mistakes and persist one item at a time", async () => {
+	const f = await fixture({ holdMistake: "integral" });
 	try {
+		await f.click(button("Ôn dồn lỗi (4)"));
+		const drill = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
+		assert.match(drill().textContent!, /Lỗi 1\/4/);
+		await f.click(button("Dừng ôn", drill()));
 		await f.click(button("Giải tích(2)"));
 		const card = cards()[0]!;
 		await f.click(button("Xem chi tiết lỗi", card));
 		await f.click(button("Luyện lại lỗi này", card));
-		assert.deepEqual(f.drills[0], { title: "Luyện lại lỗi: Lũy thừa", kind: "practice", studyMode: "fast", mistakeIds: ["derivative"] });
-		assert.equal(readOpeningPrompt("drill_1"), "Luyện lại lỗi: Lũy thừa");
-
+		assert.match(drill().textContent!, /Lỗi 1\/1/);
+		await f.click(button("B.Hai", drill()));
+		await f.click(button("Kiểm tra đáp án", drill()));
+		assert.match(drill().textContent!, /Chưa đúng.*Giải thích bằng tiếng Việt/s);
+		assert.equal(f.rows.get("derivative")?.status, "open");
+		await f.click(button("Hoàn tất", drill()));
 		const error = document.querySelector<HTMLSelectElement>('select[aria-label="Dạng lỗi"]')!;
 		await act(async () => {
 			Array.from(error.options).find((option) => option.value === "formula_error")!.selected = true;
@@ -164,9 +173,47 @@ test("single and bulk actions hand off fast Practice with exactly the selected m
 		});
 		assert.equal(cards().length, 1);
 		await f.click(button("Ôn dồn lỗi môn này (2)"));
-		assert.deepEqual(f.drills[1], { title: "Ôn dồn lỗi: Giải tích", kind: "practice", studyMode: "fast", mistakeIds: ["derivative", "integral"], subjectId: "math" });
-		assert.equal(readOpeningPrompt("drill_2"), "Ôn dồn lỗi: Giải tích");
-		assert.deepEqual(f.pushed, ["/chat/drill_1", "/chat/drill_2"]);
+		assert.match(drill().textContent!, /Lỗi 1\/2/);
+		await f.click(button("A.Một", drill()));
+		await f.click(button("Kiểm tra đáp án", drill()));
+		assert.equal(f.rows.get("derivative")?.status, "resolved");
+		assert.ok(button("Giải tích(1)"));
+		assert.ok(button("Tất cả(3)"));
+		assert.match(drill().textContent!, /Đã đánh dấu lỗi này là đã khắc phục/);
+		await f.click(button("Câu tiếp theo", drill()));
+		assert.match(drill().textContent!, /Đang tạo câu ôn mới/);
+		await f.click(button("Dừng ôn", drill()));
+		assert.equal(drill(), null);
+		assert.equal(f.cancelled, 1);
+		assert.match(document.body.textContent!, /Đã ôn 1\/2 lỗi · Xử lý xong 1 lỗi/);
+		assert.deepEqual(f.drills, [
+			{ mistakeId: "derivative", revisit: false }, { mistakeId: "derivative", revisit: true },
+			{ mistakeId: "derivative", revisit: false }, { mistakeId: "integral", revisit: false },
+		]);
+		assert.deepEqual(f.answers, [{ id: "derivative", selection: 1 }, { id: "derivative", selection: 0 }]);
+		assert.deepEqual(f.rows.get("integral"), original[1]);
+		assert.deepEqual(f.pushed, []);
+		assert.ok(!f.requests.includes("/api/chats"));
+	} finally { await f.close(); }
+});
+
+test("inline drill safely retries non-JSON errors and Escape cancels", async () => {
+	const f = await fixture({ failGeneration: true, failGrade: true });
+	try {
+		await f.click(button("Ôn dồn lỗi (4)"));
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+		assert.equal(dialog.querySelector('[role="alert"]')?.textContent, "Chưa tạo được câu ôn. Hãy thử lại.");
+		await f.click(button("Thử lại", dialog));
+		await f.click(button("A.Một", dialog));
+		await f.click(button("Kiểm tra đáp án", dialog));
+		assert.equal(dialog.querySelector('[role="alert"]')?.textContent, "Chưa lưu được kết quả. Hãy gửi lại cùng đáp án.");
+		assert.equal(button("B.Hai", dialog).disabled, true);
+		await act(async () => {
+			const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" });
+			button("Dừng ôn", dialog).dispatchEvent(event);
+		});
+		assert.equal(document.querySelector('[role="dialog"]'), null);
+		assert.match(document.body.textContent!, /Đã ôn 0\/4 lỗi/);
 	} finally { await f.close(); }
 });
 

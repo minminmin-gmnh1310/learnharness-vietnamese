@@ -44,8 +44,25 @@ export function createMistakeStore(file: string): MistakeStore {
 		writeFileAtomicSync(file, text);
 	}
 
+	function change(id: string, patch: (mistake: Mistake) => Partial<Mistake>) {
+		const entries = new Map(read());
+		for (const [fingerprint, { mistake }] of entries) {
+			if (mistake?.id !== id) continue;
+			const updated = { ...mistake, ...patch(mistake), updatedAt: new Date().toISOString() };
+			entries.set(fingerprint, { fingerprint, mistake: updated });
+			write(entries);
+			emit("mistakes-changed", {});
+			return updated;
+		}
+		return null;
+	}
+
 	return {
 		list: () => structuredClone([...read().values()].flatMap(({ mistake }) => mistake ? [mistake] : [])),
+		get(id) {
+			for (const { mistake } of read().values()) if (mistake?.id === id) return structuredClone(mistake);
+			return null;
+		},
 		scanned: () => new Set(read().keys()),
 		recordScan(batch) {
 			const entries = new Map(read());
@@ -61,16 +78,13 @@ export function createMistakeStore(file: string): MistakeStore {
 			return created;
 		},
 		update(id: string, patch: MistakePatch) {
-			const entries = new Map(read());
-			for (const [fingerprint, { mistake }] of entries) {
-				if (mistake?.id !== id) continue;
-				const updated = { ...mistake, ...patch, updatedAt: new Date().toISOString() };
-				entries.set(fingerprint, { fingerprint, mistake: updated });
-				write(entries);
-				emit("mistakes-changed", {});
-				return updated;
-			}
-			return null;
+			return change(id, () => patch);
+		},
+		recordReview(id, result) {
+			return change(id, mistake => ({
+				status: result.passed ? "resolved" : "open",
+				review: { ...result, attempts: (mistake.review?.attempts ?? 0) + 1 },
+			}));
 		},
 		delete(id) {
 			const entries = new Map(read());

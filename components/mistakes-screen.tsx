@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { DumbbellIcon, Loader2Icon, RotateCwIcon, XIcon } from "lucide-react";
 import { MISTAKE_ERROR_TYPES, type MistakeListItem } from "@/src/core";
 import { TopBar } from "@/components/top-bar";
@@ -10,11 +9,11 @@ import { Input } from "@/components/ui/input";
 import { HostDialog } from "@/components/host-dialog";
 import { SetupDialog } from "@/components/setup-dialog";
 import { newSessionModel, selectedModelUnavailable, useModelSetup } from "@/components/setup-cta";
-import { SessionStarter } from "@/components/start-session";
 import { UNASSIGNED_SUBJECT } from "@/components/subject-controls";
 import { useSubjects } from "@/components/subject-snapshot";
 import { changeMistake, refreshMistakes, scanOlderSessions, useMistakes } from "@/components/mistakes-snapshot";
 import { MistakeCard, MISTAKE_ERROR_LABELS } from "@/components/mistake-card";
+import { MistakeDrill, type MistakeDrillQueue } from "@/components/mistake-drill";
 import { cn } from "@/lib/utils";
 
 const EMPTY_MISTAKES: readonly MistakeListItem[] = [];
@@ -41,7 +40,6 @@ function FilterPill({ active, label, count, onClick }: {
 }
 
 export function MistakesScreen({ initialConfigured }: { initialConfigured: boolean }) {
-	const router = useRouter();
 	const { data, failed } = useMistakes();
 	const subjects = useSubjects();
 	const { configured, catalog, zeroKeys } = useModelSetup(initialConfigured);
@@ -53,14 +51,13 @@ export function MistakesScreen({ initialConfigured }: { initialConfigured: boole
 	const [sort, setSort] = useState("latest");
 	const [setupOpen, setSetupOpen] = useState(false);
 	const [notice, setNotice] = useState<Notice>();
-	const [drilling, setDrilling] = useState(false);
+	const [review, setReview] = useState<MistakeDrillQueue>();
+	const drilling = !!review;
 	const [scanning, setScanning] = useState(false);
 	const [mutating, setMutating] = useState<string>();
 	const [deleting, setDeleting] = useState<MistakeListItem>();
 	const [deleteError, setDeleteError] = useState("");
-	const starting = useRef(false);
 	const runningMutation = useRef(false);
-	const starter = useRef(new SessionStarter());
 
 	const names = useMemo(() => new Map(subjects.map((subject) => [subject.id, subject.name])), [subjects]);
 	const scope = typeof subjectFilter === "string" && !names.has(subjectFilter) ? undefined : subjectFilter;
@@ -103,33 +100,22 @@ export function MistakesScreen({ initialConfigured }: { initialConfigured: boole
 		}
 	};
 
-	const drill = useCallback(async (ids: readonly string[], title: string, subjectId?: string) => {
-		if (!ids.length || starting.current) return;
+	const drill = useCallback((ids: readonly string[], title: string, revisit = false) => {
+		if (!ids.length || drilling) return;
 		const strong = newSessionModel(catalog, true, "fast");
 		const selected = strong ? `${strong.provider}:${strong.id}` : undefined;
 		if (!configured || zeroKeys || selectedModelUnavailable(catalog, selected)) {
 			setSetupOpen(true);
 			return;
 		}
-		starting.current = true;
-		setDrilling(true);
-		try {
-			const href = await starter.current.start({ title, kind: "practice", studyMode: "fast", mistakeIds: ids,
-				...(subjectId === undefined ? {} : { subjectId }) }, fetch, JSON.stringify(strong));
-			router.push(href);
-		} catch {
-			setNotice({ error: true, text: "Chưa mở được phiên luyện. Hãy thử lại." });
-			void refreshMistakes(true);
-		} finally {
-			starting.current = false;
-			setDrilling(false);
-		}
-	}, [catalog, configured, zeroKeys, router]);
+		setNotice(undefined);
+		setReview({ ids, title, revisit });
+	}, [catalog, configured, zeroKeys, drilling]);
 
-	const drillOne = useCallback((item: MistakeListItem) => void drill([item.id], `Luyện lại lỗi: ${item.topic || "bài đã làm"}`), [drill]);
+	const drillOne = useCallback((item: MistakeListItem) => drill([item.id], `Luyện lại lỗi: ${item.topic || "bài đã làm"}`, true), [drill]);
 	const drillScope = () => {
 		const name = typeof scope === "string" ? names.get(scope) : undefined;
-		void drill(open.map(({ id }) => id), name ? `Ôn dồn lỗi: ${name}` : "Ôn dồn lỗi trong Sổ lỗi", scope ?? undefined);
+		drill(open.map(({ id }) => id), name ? `Ôn dồn lỗi: ${name}` : "Ôn dồn lỗi trong Sổ lỗi");
 	};
 	const update = useCallback(async (item: MistakeListItem, remove = false) => {
 		if (runningMutation.current) return;
@@ -179,7 +165,7 @@ export function MistakesScreen({ initialConfigured }: { initialConfigured: boole
 								{scanning ? <Loader2Icon className="animate-spin" aria-hidden="true" /> : <RotateCwIcon aria-hidden="true" />}Quét phiên cũ
 							</Button>
 							<Button type="button" size="sm" disabled={drilling || !open.length} onClick={drillScope}>
-								<DumbbellIcon aria-hidden="true" />Ôn dồn lỗi môn này ({open.length})
+								<DumbbellIcon aria-hidden="true" />{typeof scope === "string" ? "Ôn dồn lỗi môn này" : "Ôn dồn lỗi"} ({open.length})
 							</Button>
 						</div>
 					</div>
@@ -236,6 +222,10 @@ export function MistakesScreen({ initialConfigured }: { initialConfigured: boole
 					<Button type="button" size="sm" variant="destructive" disabled={!!mutating} onClick={() => deleting && void update(deleting, true)}>Xóa lỗi</Button>
 				</div>
 			</HostDialog>
+			{review && <MistakeDrill queue={review} onDone={(reviewed, fixed) => {
+				setReview(undefined);
+				setNotice({ text: `Đã ôn ${reviewed}/${review.ids.length} lỗi · Xử lý xong ${fixed} lỗi.` });
+			}} />}
 			<SetupDialog open={setupOpen} onClose={() => setSetupOpen(false)} onDone={() => setSetupOpen(false)} />
 		</div>
 	);
