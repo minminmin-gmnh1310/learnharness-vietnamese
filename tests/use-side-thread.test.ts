@@ -9,6 +9,12 @@ const thread: SideChatThread = { id: "side_lesson", anchor: { messageId: "lesson
 const open = (): SideThreadState => reduce(null, { type: "open", segmentId: "lesson", anchor, thread })!;
 
 describe("one durable side companion", () => {
+	it("opens directly in the docked panel when requested without changing the floating default", () => {
+		assert.equal(open().mode, "popover");
+		const panel = reduce(null, { type: "open", segmentId: "lesson", anchor, thread, mode: "panel" });
+		assert.equal(panel?.mode, "panel");
+		assert.equal(panel?.threadId, thread.id);
+	});
 	it("opens the existing segment conversation, never a new selection-specific thread", () => {
 		const first = open();
 		assert.equal(first.threadId, "side_lesson");

@@ -56,6 +56,22 @@ afterEach(async () => {
 });
 
 describe("keyboard rebind shares layout normalization with dispatch", () => {
+	it("persists and resets the side panel shortcut independently of the floating thread", async () => {
+		const host = await mount();
+		const id = "toggle-side-question-panel";
+		assert.match(host.querySelector(`[data-testid="kbd-row-${id}"]`)?.textContent ?? "", /Bật\/tắt Hỏi bên lề/);
+		assert.equal(actionForBinding("alt+s"), id);
+		await click(host, `kbd-rebind-${id}`);
+		await press({ key: "s", code: "KeyS", altKey: true, shiftKey: true });
+		const remounted = await mount();
+		assert.equal(remounted.querySelector(`[data-testid="kbd-row-${id}"] kbd`)?.textContent, formatBinding("alt+shift+s"));
+		assert.equal(actionForBinding("alt+shift+s"), id);
+		assert.equal(actionForBinding("mod+j"), "toggle-question-thread");
+		await click(remounted, `kbd-reset-${id}`);
+		assert.equal(actionForBinding("alt+s"), id);
+		assert.deepEqual(loadOverrides(), {});
+	});
+
 	it("can rebind the notebook shortcut and restores Alt+V when reset", async () => {
 		const host = await mount();
 		const row = () => host.querySelector('[data-testid="kbd-row-toggle-session-notebook"]');

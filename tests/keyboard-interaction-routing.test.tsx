@@ -81,6 +81,27 @@ function Shortcuts() {
 	return <AppRouterContext.Provider value={router}><KeyboardShortcuts /></AppRouterContext.Provider>;
 }
 
+it("Alt+S reaches the chat surface from both editors and ignores IME and repeats", async () => {
+	const f = fixture();
+	await f.render(<><Shortcuts /><div contentEditable data-testid="main-answer" /><div contentEditable data-testid="side-answer" /></>);
+	const received: HTMLElement[] = [];
+	const onToggle = (event: Event) => { event.preventDefault(); received.push(f.focus()); };
+	const action = "lh:kbd-toggle-side-question-panel";
+	window.addEventListener(action, onToggle);
+	try {
+		const chord = { altKey: true, code: "KeyS" };
+		const main = get("main-answer"), side = get("side-answer");
+		main.focus();
+		assert.equal((await f.key(main, "s", { ...chord, isComposing: true })).defaultPrevented, false);
+		assert.equal((await f.key(main, "s", { ...chord, keyCode: 229 })).defaultPrevented, false);
+		assert.equal((await f.key(main, "s", { ...chord, repeat: true })).defaultPrevented, false);
+		assert.equal((await f.key(main, "s", chord)).defaultPrevented, true);
+		side.focus();
+		assert.equal((await f.key(side, "s", chord)).defaultPrevented, true);
+		assert.deepEqual(received, [main, side]);
+	} finally { window.removeEventListener(action, onToggle); }
+});
+
 it("Ctrl+Space opens and focuses the response field, and closing restores transcript navigation", async () => {
 	const f = fixture();
 	let aborts = 0;

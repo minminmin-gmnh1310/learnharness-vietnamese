@@ -46,6 +46,7 @@ import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
+import { useSidebar } from "@/components/sidebar";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
 import { DictationBar, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
@@ -989,7 +990,8 @@ export function Chat({
 	const [readingThinkingSeed, setReadingThinkingSeed] = useState({ questionId: null as string | null, value: "", revision: 0 });
 	const readingThinkingRef = useRef("");
 
-	const { expandByDefault } = useAppearance().appearance;
+	const { expandByDefault, transcriptMaxWidth } = useAppearance().appearance;
+	const { open: sidebarOpen } = useSidebar();
 	useEffect(() => {
 		const unsubscribes = DISCLOSURE_KINDS.map((kind) => {
 			const event = kbdEventForChat(DISCLOSURES[kind].action);
@@ -1352,12 +1354,16 @@ export function Chat({
 		return workingRef.current;
 	});
 	const sideNavigation = useRef(0);
-	const closeSideThread = useCallback(() => {
+	const restoreSideFocus = useRef(false);
+	const closeSideThread = useCallback((restoreFocus?: boolean) => {
 		const id = sideThread.state?.threadId;
 		if (!id) return;
 		const navigation = ++sideNavigation.current;
 		void recording.finishFor(`side:${id}`).then(() => {
-			if (navigation === sideNavigation.current) sideThread.close(id);
+			if (navigation === sideNavigation.current) {
+				restoreSideFocus.current = restoreFocus === true;
+				sideThread.close(id);
+			}
 		}, () => {}); // Keep the companion and its dictation error visible.
 	}, [recording.finishFor, sideThread.state?.threadId, sideThread.close]);
 	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
@@ -1406,6 +1412,39 @@ export function Chat({
 		window.addEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 		return () => window.removeEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 	}, [toggleQuestionThread]);
+	useEffect(() => {
+		const eventName = kbdEventForChat("toggle-side-question-panel");
+		const toggle = (event: Event) => {
+			const scope = sessionFindScopeRef.current;
+			const sideInput = document.activeElement?.closest<HTMLElement>('[data-testid="side-thread-popover"]');
+			if (event.defaultPrevented || !isInteractionScopeEligible(sideInput ?? scope, controller)) return;
+			if (sideThread.state) closeSideThread(true);
+			else {
+				const latest = messages.findLast(message => sideEntries.has(message.id));
+				const sourceMessageId = sideThread.currentSegmentId ?? (latest && [...sideEntries.get(latest.id)!.values()].at(-1));
+				if (!sourceMessageId) return;
+				openSideThread({ anchor: { kind: "composer" }, sourceMessageId, mode: "panel" });
+			}
+			event.preventDefault();
+		};
+		window.addEventListener(eventName, toggle);
+		return () => window.removeEventListener(eventName, toggle);
+	}, [closeSideThread, controller, messages, openSideThread, sideEntries, sideThread.currentSegmentId, sideThread.state]);
+	useEffect(() => {
+		if (sideThread.state || !restoreSideFocus.current) return;
+		restoreSideFocus.current = false;
+		const dock = sessionFindScopeRef.current?.querySelector("[data-dock-viewport]");
+		// The expanded form stays mounted while folded to preserve the draft.
+		const target = dock?.querySelector<HTMLElement>('[data-testid="question-dock-bar"], [data-testid="practice-dock-bar"], [data-testid="teach-check-reveal"]')
+			?? dock?.querySelector<HTMLElement>('[data-testid="answer-field"] [data-response-dock-focus]')
+			?? dock?.querySelector<HTMLElement>('[data-question-options] [role="radio"][aria-checked="true"]:not(:disabled)')
+			?? dock?.querySelector<HTMLElement>('[data-question-options] [role="radio"]:not(:disabled)')
+			?? dock?.querySelector<HTMLElement>('[data-response-dock-focus]')
+			?? composerInputRef.current ?? transcriptElement;
+		if (!isInteractionScopeEligible(target, controller)) return;
+		if (target === transcriptElement && target) target.tabIndex = -1;
+		target?.focus({ preventScroll: true });
+	}, [controller, sideThread.state, transcriptElement]);
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
 	const selectionActions = useMemo(() => [citeAction, ...sideActions], [citeAction, sideActions]);
@@ -2122,11 +2161,12 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} onSearch={revealHistory} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
-				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
+				<Conversation className="h-full min-w-0 flex-1 [container-type:inline-size]" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation onUnrenderedMessage={revealMessage} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
-						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
+						<div data-session-find-root="" data-transcript-wide={!sidebarOpen && transcriptMaxWidth === null ? "" : undefined}
+							className={`${COLUMN} min-w-0 flex flex-1 flex-col gap-4 pt-4`}>
 							{visibleFrom > 0 && (
 								<Button type="button" variant="outline" size="sm" className="self-center" data-testid="load-earlier-messages" data-session-find-exclude=""
 									onClick={loadEarlierMessages}>
@@ -3177,7 +3217,7 @@ export function DockOverlay({
 								expanded ? <QuizCard key={pending.key} batch={quizBatch} draftKey={quizDraftKey(chatId, pending.key)}
 									disabled={preparing || compactionRunning || reconciliation !== "ready"}
 									onSubmit={(result) => onSubmitAnswer(quizBatchAnswer(result))} onStop={onStopMastery} />
-									: <Button type="button" variant="ghost" className="w-full" onClick={expandAndReveal}>Mở bài trắc nghiệm <ResponseDockKeyHint /></Button>
+									: <Button type="button" data-testid="question-dock-bar" variant="ghost" className="w-full" onClick={expandAndReveal}>Mở bài trắc nghiệm <ResponseDockKeyHint /></Button>
 							) : pending ? (
 								<QuestionDock
 									viewReader={nativeViewReader}

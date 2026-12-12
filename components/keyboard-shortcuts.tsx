@@ -138,6 +138,7 @@ export function KeyboardShortcuts() {
 					break;
 				case "toggle-response-dock":
 				case "toggle-session-notebook":
+				case "toggle-side-question-panel":
 					if (e.repeat || composingQuestionKey(e) || pluginQuestionKeySuppressed(e)) break;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;

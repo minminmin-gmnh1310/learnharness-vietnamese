@@ -222,6 +222,14 @@ body {
 	max-width: calc(var(--lh-transcript-max) + 1rem);
 }
 
+@container (min-width: 72rem) {
+	.lh-transcript-column[data-transcript-wide] {
+		max-width: 1080px;
+		width: calc(100% - 2 * clamp(24px, 7.5cqw, 120px));
+		padding-inline: 0;
+	}
+}
+
 /* Keep the portaled stats panel centered above its trigger where it fits.
    A browser without anchor positioning gets a viewport-centered panel
    above the bottom stats row instead. The top inset and stretch cap let

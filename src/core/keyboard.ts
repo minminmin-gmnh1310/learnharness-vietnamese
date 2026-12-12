@@ -40,6 +40,7 @@ export type KeyAction =
 	| "toggle-why"
 	| "toggle-agent-thinking"
 	| "toggle-question-thread"
+	| "toggle-side-question-panel"
 	| "toggle-response-dock"
 	| "toggle-session-notebook";
 
@@ -78,6 +79,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "mod+y" },
 	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
 	{ id: "toggle-question-thread", label: "Question · ask for a nudge (side thread)", scope: "chat", binding: "mod+j" },
+	{ id: "toggle-side-question-panel", label: "Bật/tắt Hỏi bên lề (Side question)", scope: "chat", binding: "alt+s" },
 	{ id: "toggle-response-dock", label: "Mở/thu gọn khung trả lời", scope: "chat", binding: "mod+ " },
 	{ id: "toggle-session-notebook", label: "Bật/tắt Vở ghi", scope: "chat", binding: "alt+v" },
 	// Mod+F is surface-scoped: graph node search and session text Find share
