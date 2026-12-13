@@ -608,12 +608,13 @@ test("image paste shares the attachment callback and leaves the selected draft u
 	const f = await fixture("keep me", false, files => seen.push(files));
 	f.select(0, 7);
 	const file = new File(["png"], "image.png", { type: "image/png" });
-	const event = await f.event("paste", { clipboardData: { items: [], files: [file], getData: () => "fallback text" } });
+	const event = await f.event("paste", { clipboardData: { items: [], files: [file], getData: () => "" } });
 	assert.equal(event.defaultPrevented, true);
 	assert.equal(f.value, "keep me");
 	assert.deepEqual(seen, [[file]]);
-	await f.event("paste", { clipboardData: { items: [], files: [], getData: () => "ordinary text" } });
+	await f.event("paste", { clipboardData: { items: [], files: [file], getData: () => "ordinary text" } });
 	assert.equal(f.value, "ordinary text");
+	assert.deepEqual(seen, [[file]]);
 });
 
 test("image/file-only paste prevents native insertion without deleting selected text or chips", async () => {

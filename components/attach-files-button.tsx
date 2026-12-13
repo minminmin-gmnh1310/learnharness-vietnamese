@@ -81,6 +81,8 @@ function AttachmentPopup({ anchorRef, rootRef, open, close, children }: {
  * folder choice returns the directory itself, including an empty directory.
  * aria-disabled, not disabled, so the tooltip still shows.
  */
+export const inputToolbarButtonClass = "flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground";
+
 export function AttachFilesButton({ editorRef, onImages }: { editorRef: React.RefObject<HTMLDivElement | null>; onImages?: (images: File[]) => void }) {
 	const controller = useOptionalInteractionLayers();
 	const pickerRef = useRef<HTMLInputElement>(null);
@@ -170,7 +172,7 @@ export function AttachFilesButton({ editorRef, onImages }: { editorRef: React.Re
 					aria-expanded={open}
 					data-testid="attach-files"
 					onClick={() => { if (desktop) { setNotice(""); setOpen(!open); } else if (onImages) pickerRef.current?.click(); }}
-					className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
+					className={inputToolbarButtonClass}
 				>
 					<PaperclipIcon className="size-4" />
 				</button>

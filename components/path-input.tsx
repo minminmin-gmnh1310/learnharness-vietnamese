@@ -261,12 +261,12 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		}
 		function paste(event: ClipboardEvent) {
 			if (event.defaultPrevented) return;
-			event.preventDefault();
-			if (callbacks.current.onImagePaste) {
-				const images = clipboardImages(event.clipboardData);
-				if (images.length) { callbacks.current.onImagePaste(images); return; }
-			}
 			const text = event.clipboardData?.getData("text/plain") ?? "";
+			if (text === "" && callbacks.current.onImagePaste) {
+				const images = clipboardImages(event.clipboardData, text);
+				if (images.length) { event.preventDefault(); callbacks.current.onImagePaste(images); return; }
+			}
+			event.preventDefault();
 			// Image/file/HTML-only clipboard contents are not text replacement.
 			if (text === "") return;
 			if (composing.current) pendingPaste.push(text);
