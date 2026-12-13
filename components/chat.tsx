@@ -66,6 +66,8 @@ import {
 	sideSegmentId,
 	textPartMessageId,
 	kbdEventForAction as kbdEventForChat,
+	bindingForAction,
+	formatBinding,
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
 	type ChatInput,
@@ -110,7 +112,7 @@ import { QUIZ_BATCH_LABEL, QUIZ_BATCH_TOOL, gradeQuizBatch, parseQuizBatch, quiz
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
-import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
+import { useKeymapRevision, usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
@@ -1639,6 +1641,22 @@ export function Chat({
 	// (invisible, clickable) button in the bottom-right whenever a question
 	// was pending with no plan yet (owner report, UI round 2026-10-01).
 	const hasPlan = useMemo(() => planExists(messages), [messages]);
+	const togglePlan = useCallback(() => setPlanOpen((open) => !open), []);
+	useEffect(() => {
+		const eventName = kbdEventForChat("toggle-plan");
+		const toggle = (event: Event) => {
+			const sessionScope = sessionFindScopeRef.current;
+			const scope = planOpen ? sessionScope?.querySelector<HTMLElement>('[data-testid="plan-popup"]') ?? null : sessionScope;
+			if (event.defaultPrevented || !hasPlan || !isInteractionScopeEligible(scope, controller)) return;
+			event.preventDefault();
+			togglePlan();
+		};
+		window.addEventListener(eventName, toggle);
+		return () => window.removeEventListener(eventName, toggle);
+	}, [controller, hasPlan, planOpen, togglePlan]);
+	useKeymapRevision();
+	const planBinding = bindingForAction("toggle-plan");
+	const planHint = planOpen ? "Đóng Plan" : "Mở Plan";
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -2120,14 +2138,14 @@ export function Chat({
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
 					{planTree && (
-						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
+						<Hint label={planBinding ? `${planHint} (${formatBinding(planBinding)})` : planHint} side="bottom">
 							<button
 								type="button"
 								data-testid="plan-chip"
 								aria-expanded={planOpen}
 								onClick={(e) => {
 									blurAfterPointerClick(e);
-									setPlanOpen((open) => !open);
+									togglePlan();
 								}}
 								className={cn(
 									"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",

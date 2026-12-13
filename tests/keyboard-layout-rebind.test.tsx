@@ -90,6 +90,36 @@ describe("keyboard rebind shares layout normalization with dispatch", () => {
 		assert.equal(actionForBinding("alt+v"), "toggle-session-notebook");
 	});
 
+	it("persists and resets the Plan shortcut alongside the other chat shortcuts", async () => {
+		const host = await mount();
+		const id = "toggle-plan";
+		const row = `[data-testid="kbd-row-${id}"]`;
+		const assertOtherBindings = () => {
+			assert.equal(actionForBinding("alt+v"), "toggle-session-notebook");
+			assert.equal(actionForBinding("alt+s"), "toggle-side-question-panel");
+			assert.equal(actionForBinding("mod+ "), "toggle-response-dock");
+		};
+		assert.match(host.querySelector(row)?.textContent ?? "", /Mở \/ đóng Plan/);
+		assert.equal(host.querySelector(`${row} kbd`)?.textContent, formatBinding("alt+p"));
+		assert.equal(actionForBinding(binding({ key: "p", code: "KeyP", altKey: true })), id);
+		assertOtherBindings();
+
+		await click(host, `kbd-rebind-${id}`);
+		await press({ key: "P", code: "KeyP", altKey: true, shiftKey: true });
+		assert.deepEqual(loadOverrides(), { [id]: "alt+shift+p" });
+		const remounted = await mount();
+		assert.equal(remounted.querySelector(`${row} kbd`)?.textContent, formatBinding("alt+shift+p"));
+		assert.equal(actionForBinding("alt+p"), undefined);
+		assert.equal(actionForBinding("alt+shift+p"), id);
+		assertOtherBindings();
+
+		await click(remounted, `kbd-reset-${id}`);
+		assert.deepEqual(loadOverrides(), {});
+		assert.equal(actionForBinding("alt+p"), id);
+		assert.equal(actionForBinding("alt+shift+p"), undefined);
+		assertOtherBindings();
+	});
+
 	it("captures a Russian modified key as an ordinary binding and resets it normally", async () => {
 		const host = await mount();
 		await click(host, "kbd-rebind-find");

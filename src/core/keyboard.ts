@@ -42,7 +42,8 @@ export type KeyAction =
 	| "toggle-question-thread"
 	| "toggle-side-question-panel"
 	| "toggle-response-dock"
-	| "toggle-session-notebook";
+	| "toggle-session-notebook"
+	| "toggle-plan";
 
 /** Where the cheat sheet groups an action (display only — dispatch is
  *  global; a seam that isn't mounted simply no-ops). */
@@ -82,6 +83,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-side-question-panel", label: "Bật/tắt Hỏi bên lề (Side question)", scope: "chat", binding: "alt+s" },
 	{ id: "toggle-response-dock", label: "Mở/thu gọn khung trả lời", scope: "chat", binding: "mod+ " },
 	{ id: "toggle-session-notebook", label: "Bật/tắt Vở ghi", scope: "chat", binding: "alt+v" },
+	{ id: "toggle-plan", label: "Mở / đóng Plan", scope: "chat", binding: "alt+p" },
 	// Mod+F is surface-scoped: graph node search and session text Find share
 	// one action/binding. Only the currently mounted surface listens.
 	{ id: "find", label: "Find", scope: "global", binding: "mod+f" },
