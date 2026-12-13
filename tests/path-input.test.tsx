@@ -151,7 +151,7 @@ afterEach(async () => { await cleanup?.(); cleanup = undefined; });
 
 /** linkedom has no Selection/default editing actions. The shim tests our offset
  * contract, NOT browser caret navigation or the native IME implementation. */
-async function fixture(initial: string, singleLine = false) {
+async function fixture(initial: string, singleLine = false, onImagePaste?: (files: File[]) => void) {
 	const { window: win, document: doc } = parseHTML("<html><body><div id='root'></div><button id='elsewhere'></button></body></html>");
 	let active: Element = doc.body;
 	Object.defineProperty(doc, "activeElement", { get: () => active });
@@ -177,7 +177,7 @@ async function fixture(initial: string, singleLine = false) {
 	const writes: string[] = [];
 	let keys = 0;
 	function draw() {
-		reactRoot.render(<PathInput ref={ref} singleLine={singleLine} value={value} onValueChange={(next) => { writes.push(next); value = next; draw(); }} onKeyDown={() => { keys++; }} />);
+		reactRoot.render(<PathInput ref={ref} singleLine={singleLine} value={value} onValueChange={(next) => { writes.push(next); value = next; draw(); }} onKeyDown={() => { keys++; }} onImagePaste={onImagePaste} />);
 	}
 	await act(async () => { draw(); });
 	cleanup = async () => {
@@ -601,6 +601,19 @@ test("plaintext paste ignores HTML and copy/cut use full token source in either 
 	assert.equal(f.value, "read <img src=x onerror=alert(1)>\n中 now");
 	assert.equal(f.root.querySelector("img"), null);
 	assert.equal(readPathInput(f.root), f.value);
+});
+
+test("image paste shares the attachment callback and leaves the selected draft untouched", async () => {
+	const seen: File[][] = [];
+	const f = await fixture("keep me", false, files => seen.push(files));
+	f.select(0, 7);
+	const file = new File(["png"], "image.png", { type: "image/png" });
+	const event = await f.event("paste", { clipboardData: { items: [], files: [file], getData: () => "fallback text" } });
+	assert.equal(event.defaultPrevented, true);
+	assert.equal(f.value, "keep me");
+	assert.deepEqual(seen, [[file]]);
+	await f.event("paste", { clipboardData: { items: [], files: [], getData: () => "ordinary text" } });
+	assert.equal(f.value, "ordinary text");
 });
 
 test("image/file-only paste prevents native insertion without deleting selected text or chips", async () => {

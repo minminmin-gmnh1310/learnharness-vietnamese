@@ -17,9 +17,9 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 
 ## Behavior
 
-- **Draw** in teaching/practice top bars toggles the pad. **Draw (unsent)** means
-  visible ink is eligible for the next learner content submission in that session.
-  X/Escape closes without sending or discarding. The normal top-bar overflow applies.
+- **Ctrl+Shift+D** (Windows) or **Cmd+Shift+D** (macOS) toggles the reference pad in
+  teaching and practice. Visible ink is eligible for the next learner submission
+  in that session. X/Escape closes while keeping the sketch for later.
 - A revealed, available built-in question shows question/context/options in the host's
   actual order. A native practice problem shows its statement. Public `mountMarkdown`
   preserves the host's Markdown/math rendering. Unrevealed questions, custom question

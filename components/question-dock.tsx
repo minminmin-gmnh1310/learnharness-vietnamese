@@ -10,6 +10,9 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput, pathInputClassName } from "@/components/path-input";
+import { AttachFilesButton } from "./attach-files-button";
+import { DrawButton, ImageDraftPreviews } from "./visual-input";
+import type { ImageDraft } from "./use-image-draft";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { QuestionPreview } from "@/components/question-preview";
@@ -173,6 +176,8 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
  */
 
 export interface QuestionDockProps {
+	imageDraft?: ImageDraft;
+	drawingSendBlocked?: boolean;
 	/** Private click-time view read: no draft save or dictation flush. */
 	viewReader?: ViewReaderRef<NativeQuestionViewState>;
 	toolName: "quiz" | "probe" | "ask_user_question" | "explain" | "recall";
@@ -224,6 +229,7 @@ export interface QuestionDockProps {
 }
 
 export function QuestionDock({
+	imageDraft, drawingSendBlocked,
 	viewReader,
 	toolName,
 	toolCallId,
@@ -288,6 +294,7 @@ export function QuestionDock({
 			)}
 			<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
 				<QuestionDockForm
+					imageDraft={imageDraft} drawingSendBlocked={drawingSendBlocked}
 					viewReader={viewReader}
 					toolName={toolName}
 					toolCallId={toolCallId}
@@ -384,6 +391,7 @@ export function QuestionDockBar({
 
 /** The expanded question: label, question, options, and the unified bottom row. */
 function QuestionDockForm({
+	imageDraft, drawingSendBlocked,
 	viewReader,
 	toolName,
 	toolCallId,
@@ -406,6 +414,8 @@ function QuestionDockForm({
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
 	const rootRef = useRef<HTMLDivElement>(null);
+	const answerEditor = useRef<HTMLDivElement>(null);
+	const addImages = imageDraft ? (files: File[]) => { void imageDraft.add(files); } : undefined;
 	const questionPartRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
 	const confidenceRef = useRef<HTMLDivElement>(null);
@@ -518,7 +528,7 @@ function QuestionDockForm({
 
 	const nativeCanSubmit =
 		qd.mode === "text"
-			? text.trim().length > 0
+			? text.trim().length > 0 || !!imageDraft?.entries.length
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
 	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
@@ -541,7 +551,7 @@ function QuestionDockForm({
 	const viewPresentationKey = JSON.stringify({ ...toClientQuestion(qd), questionType: qd.questionType });
 	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, sel, other, text, thinking, confIdx, viewPresentationKey]);
 	const submit = () => {
-		if (!canSubmit || compactionRunning || preparing) return;
+		if (!canSubmit || compactionRunning || preparing || imageDraft?.adding || drawingSendBlocked) return;
 		if (onPrepareSubmission) {
 			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller), capture: captureRequest });
 			return;
@@ -1135,6 +1145,8 @@ function QuestionDockForm({
 					</div>
 					{qd.mode === "text" ? (
 						<PathInput
+							ref={answerEditor}
+							onImagePaste={addImages}
 							data-response-dock-focus=""
 							value={text}
 							onValueChange={(value) => {
@@ -1167,6 +1179,7 @@ function QuestionDockForm({
 						<PathInput
 							data-response-dock-focus=""
 							ref={thinkingRef}
+							onImagePaste={addImages}
 							value={thinking}
 							onValueChange={(value) => {
 								thinkingTextRef.current = value;
@@ -1201,13 +1214,18 @@ function QuestionDockForm({
 							)}
 						/>
 					)}
-					<div className="flex items-center justify-between gap-2 p-1">
+					<ImageDraftPreviews draft={imageDraft} />
+					<div className="flex flex-wrap items-center justify-between gap-2 p-1">
+						{imageDraft && active && <div className="flex items-center gap-1">
+							<AttachFilesButton editorRef={qd.mode === "text" ? answerEditor : thinkingRef} onImages={addImages} />
+							<DrawButton key={imageDraft.key} draft={imageDraft} sendDisabled={!!(drawingSendBlocked || compactionRunning || preparing || (qd.mode !== "text" && !nativeCanSubmit))} onSend={submit} />
+						</div>}
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
 						<Button
 							type="submit"
-							disabled={!canSubmit || compactionRunning || preparing}
+							disabled={!canSubmit || compactionRunning || preparing || imageDraft?.adding || drawingSendBlocked}
 							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
 							Submit answer

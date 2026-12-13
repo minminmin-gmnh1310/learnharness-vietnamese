@@ -10,6 +10,9 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
+import { AttachFilesButton } from "./attach-files-button";
+import { DrawButton, ImageDraftPreviews } from "./visual-input";
+import type { ImageDraft } from "./use-image-draft";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { cn } from "@/lib/utils";
 
@@ -65,8 +68,10 @@ export interface PracticeDockProps {
 	compactionRunning?: boolean;
 }
 
-export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false, imageDraft, drawingSendBlocked }: PracticeDockProps & { imageDraft?: ImageDraft; drawingSendBlocked?: boolean }) {
 	const controller = useOptionalInteractionLayers();
+	const editor = useRef<HTMLDivElement>(null);
+	const addImages = imageDraft ? (files: File[]) => { void imageDraft.add(files); } : undefined;
 	const rootRef = useRef<HTMLElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
 	const custom = useRef(customInput); custom.current = customInput;
@@ -98,7 +103,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 
 	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, thinking]);
 	const submit = () => {
-		if (compactionRunning || preparing) return;
+		if (compactionRunning || preparing || imageDraft?.adding || drawingSendBlocked) return;
 		const prepare = customInput?.prepare ?? onPrepareSubmission;
 		if (prepare) {
 			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput)) return;
@@ -165,6 +170,8 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 					YOUR THINKING
 				</div>
 				<PathInput
+					ref={editor}
+					onImagePaste={addImages}
 					value={thinking}
 					onValueChange={(value) => {
 						thinkingRef.current = value; editRevision.current++;
@@ -197,14 +204,19 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				    question dock's — hint left, the SAME Button (h-9, px-3.5),
 				    one p-1 row. Corner radii concentric: shell 16 − m-1.5 (6) =
 				    field 10 − p-1 (4) = button 6. */}
-				<div className="flex items-center justify-between gap-2 p-1">
+				<ImageDraftPreviews draft={imageDraft} />
+				<div className="flex flex-wrap items-center justify-between gap-2 p-1">
+					{imageDraft && <div className="flex items-center gap-1">
+						<AttachFilesButton editorRef={editor} onImages={addImages} />
+						<DrawButton key={imageDraft.key} draft={imageDraft} sendDisabled={!!(drawingSendBlocked || compactionRunning || preparing)} onSend={submit} />
+					</div>}
 					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
 						{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 					</span>
 					<Button
 						type="button"
 						data-testid="practice-send"
-						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput)) || compactionRunning || preparing}
+						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput)) || compactionRunning || preparing || imageDraft?.adding || drawingSendBlocked}
 						onClick={() => submit()}
 						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 					>

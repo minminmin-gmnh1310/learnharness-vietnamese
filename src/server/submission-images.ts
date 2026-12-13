@@ -23,7 +23,7 @@ export async function prepareSubmissionImages(
 ): Promise<ImageContent[] | undefined> {
 	if (images === undefined) return undefined;
 	try { images = validatePluginSubmissionImageArray(images); }
-	catch (error) { throw new ChatInputError(error instanceof Error ? error.message : "Invalid submitted images"); }
+	catch { throw new ChatInputError("Ảnh đính kèm không hợp lệ. Nội dung bạn nhập vẫn được giữ."); }
 	if (images.length === 0) return undefined;
 	if (!engine.model.input.includes("image")) throw new ChatInputError("Mô hình của vai trò hiện tại không hỗ trợ ảnh. Nội dung bạn nhập vẫn được giữ.");
 	// Capture bytes and policy before the first await; caller-owned mutations
@@ -36,7 +36,7 @@ export async function prepareSubmissionImages(
 		// silently narrow the approved PNG format family to static files.
 		const detected = detectSupportedImageMimeType(bytes) ?? (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? "image/png" : null);
 		if (!bytes.length || bytes.toString("base64") !== image.data || detected !== image.mimeType)
-			throw new ChatInputError("Submitted image bytes do not match their declared format");
+			throw new ChatInputError("Dữ liệu ảnh không khớp với định dạng đã chọn. Nội dung bạn nhập vẫn được giữ.");
 		return { bytes, mimeType: image.mimeType };
 	});
 	const prepared: ImageContent[] = [];
@@ -48,7 +48,7 @@ export async function prepareSubmissionImages(
 			// become accepted native content. Never substitute an omission marker.
 			prepared.push({ type: "image", data: result.data, mimeType: result.mimeType });
 		} catch {
-			throw new ChatInputError("Could not prepare the submitted image. Your input has been kept.");
+			throw new ChatInputError("Không xử lý được ảnh đính kèm. Nội dung bạn nhập vẫn được giữ.");
 		}
 	}
 	return prepared;

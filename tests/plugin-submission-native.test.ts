@@ -98,7 +98,7 @@ test("strict admission verifies declared bytes and decodes images, rather than a
 	assert.equal(prepared!.length, 1);
 	assert.deepEqual(await prepareSubmissionImageChannels({ answer: [], thinking: [image()] }, { model }), { thinking: prepared });
 	assert.equal(await prepareSubmissionImageChannels({ answer: [] }, { model }), undefined);
-	await assert.rejects(prepareSubmissionImages([image()], { model: textModel }), /does not support images/);
+	await assert.rejects(prepareSubmissionImages([image()], { model: textModel }), /không hỗ trợ ảnh/);
 	assert.equal(await prepareSubmissionImages(undefined, { model: textModel }), undefined, "historical images are not re-admitted");
 });
 
@@ -136,7 +136,7 @@ test("text-only effective model refuses fresh images without persistence or agen
 	const chat = stores.chatStore.createChat("Synthetic unsupported model");
 	stores.chatStore.saveSettings(chat.id, { model: { provider, id: "text" } });
 	const response = await handleChatInput(chat.id, { type: "text", text: "", images: [image()] }, () => { throw new Error("must not construct"); });
-	assert.equal(response.status, 400); assert.match(await response.text(), /does not support images/);
+	assert.equal(response.status, 400); assert.match(await response.text(), /không hỗ trợ ảnh/);
 	assert.equal(stores.chatStore.getChat(chat.id)!.messages.length, 0);
 	assert.equal(isTurnRunning(chat.id), false);
 });
