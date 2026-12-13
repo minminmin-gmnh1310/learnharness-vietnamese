@@ -300,7 +300,12 @@ function DrawingBoard({ draft, sendDisabled, onClose, onAdded }: { draft: ImageD
 
 	return <HostDialog open aria-label="Vẽ nháp" onClose={() => { if (exporting.current) return "blocked"; onClose(); return "closed"; }}
 		frame={<div className="fixed inset-0 flex h-dvh w-full flex-col overflow-hidden bg-background" />}>
-		<div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
+		<div className="lh-wco-gutter lh-lights-gutter flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs"
+			onClickCapture={event => {
+				if (event.detail > 0 && event.target instanceof Element && event.target.closest("button:not(:disabled)")) {
+					canvas?.focus({ preventScroll: true });
+				}
+			}}>
 			<h2 className="mr-2 text-sm font-semibold">Vẽ nháp</h2>
 			<span>Bút</span>
 			{colors.map(([name, ink]) => <button type="button" key={ink} aria-label={`Bút ${name.toLowerCase()}`} aria-pressed={!erase && !hand && color === ink} title={name} className="size-6 rounded-full border aria-pressed:ring-2 aria-pressed:ring-primary" style={{ backgroundColor: ink }} onClick={() => { setColor(ink); setErase(false); setHand(false); }} />)}
